@@ -19,6 +19,7 @@ android/local.properties
 # 签名文件
 *.keystore
 *.jks
+android/keystore.properties
 
 # IDE
 .idea/
