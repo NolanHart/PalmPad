@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
     private var backArmed = false
     private val backDisarmRunnable = Runnable {
         backArmed = false
-        if (::backTool.isInitialized) backTool.setIconColor(Palette.textPrimary)
+        updateBackAppearance()
     }
 
     // 键盘面板（阶段 3）
@@ -315,16 +315,20 @@ class MainActivity : AppCompatActivity() {
                     warnDouyinModeLocked()
                     return@setOnClickListener
                 }
+                if (isBackLockedByTouchLock()) {
+                    toast("触控已锁定，点顶部锁图标解锁后再返回")
+                    return@setOnClickListener
+                }
                 if (backArmed) {
                     removeCallbacks(backDisarmRunnable)
                     backArmed = false
-                    setIconColor(Palette.textPrimary)
+                    updateBackAppearance()
                     client.disconnect()
                     showPanel(false)
                     scanDevices()
                 } else {
                     backArmed = true
-                    setIconColor(Palette.accent)
+                    updateBackAppearance()
                     removeCallbacks(backDisarmRunnable)
                     postDelayed(backDisarmRunnable, 2000L)
                     toast("再按一次返回连接页")
@@ -650,6 +654,25 @@ class MainActivity : AppCompatActivity() {
             val locked = if (currentMode == ControlMode.DOUYIN) douyinModeLocked else touchLocked
             modeLockTool.setIconColor(if (locked) Palette.accent else Palette.textSecondary)
         }
+        updateBackAppearance()
+    }
+
+    /** 当前是否被锁图标锁住，从而禁止返回连接页。 */
+    private fun isBackLockedByTouchLock(): Boolean =
+        currentMode == ControlMode.TOUCHPAD && touchLocked
+
+    /** 返回图标外观：锁定态置灰禁用；已按一次时高亮等待第二次点击。 */
+    private fun updateBackAppearance() {
+        if (!::backTool.isInitialized) return
+        when {
+            isDouyinModeLocked() || isBackLockedByTouchLock() -> {
+                backTool.removeCallbacks(backDisarmRunnable)
+                backArmed = false
+                backTool.setIconColor(Palette.textDim)
+            }
+            backArmed -> backTool.setIconColor(Palette.accent)
+            else -> backTool.setIconColor(Palette.textPrimary)
+        }
     }
 
     /** 复位返回按钮的“已按一次”状态（离开在线状态时调用）。 */
@@ -657,7 +680,7 @@ class MainActivity : AppCompatActivity() {
         if (!::backTool.isInitialized) return
         backTool.removeCallbacks(backDisarmRunnable)
         backArmed = false
-        backTool.setIconColor(Palette.textPrimary)
+        updateBackAppearance()
     }
 
     /** 触控板模式防误触锁：锁定后触控板/右侧条/分隔条/鼠标键/键盘均不生效。 */
