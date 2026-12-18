@@ -9,6 +9,7 @@ import com.palmpad.app.protocol.ErrorMsg
 import com.palmpad.app.protocol.Hello
 import com.palmpad.app.protocol.HelloAck
 import com.palmpad.app.protocol.Message
+import com.palmpad.app.protocol.Move
 import com.palmpad.app.protocol.Pair
 import com.palmpad.app.protocol.Ping
 import com.palmpad.app.protocol.Pong
@@ -26,8 +27,6 @@ import okhttp3.WebSocketListener
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 enum class ConnState { IDLE, CONNECTING, ONLINE, RECONNECTING, ERROR }
@@ -59,9 +58,14 @@ class InputClient(
     // 蓝牙 RFCOMM 传输（与 Wi-Fi WebSocket 二选一）
     private var useBluetooth = false
     private var btSocket: BluetoothSocket? = null
+    private val btLock = Object()
     private var btOutput: OutputStream? = null
-    private var btWriter: ExecutorService? = null
-    private val btWriteLock = Any()
+    private var btWriterThread: Thread? = null
+    private var btRunning = false
+    private val btOutbox = ArrayDeque<String>()
+    private var btPendingDx = 0
+    private var btPendingDy = 0
+    private var btHasPendingMove = false
 
     /** 连接代次：每次打开/断开递增，旧连接的回调一律忽略，避免并发连接互相干扰。 */
     private var socketSeq = 0
@@ -194,9 +198,7 @@ class InputClient(
                     return@launch
                 }
                 btSocket = socket
-                val output = socket.outputStream
-                btOutput = output
-                btWriter = Executors.newSingleThreadExecutor()
+                startBluetoothWriter(socket.outputStream)
                 listener?.onLog("蓝牙已连接，发送 hello")
                 startHeartbeat()
                 val paired = store.isPaired(targetAddr, targetPort)
@@ -245,13 +247,97 @@ class InputClient(
         }
     }
 
-    private fun closeBluetoothSocket() {
-        val writer = btWriter
-        btWriter = null
-        try { writer?.shutdownNow() } catch (_: Exception) {
+    /**
+     * 蓝牙专用写线程：合并连续 Move（8ms 窗口，最高约 125 条/秒）并把多条待发消息合并为一次写入 + flush，
+     * 减少 RFCOMM 小包数量，显著降低蓝牙通道的排队延迟。非 Move 消息（点击/按键/心跳等）会先冲掉之前的 Move，保证顺序。
+     */
+    private fun startBluetoothWriter(output: OutputStream) {
+        synchronized(btLock) {
+            btOutput = output
+            btOutbox.clear()
+            btPendingDx = 0
+            btPendingDy = 0
+            btHasPendingMove = false
+            btRunning = true
         }
-        val output = btOutput
-        btOutput = null
+        val thread = Thread({
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            } catch (_: Exception) {
+            }
+            try {
+                while (true) {
+                    var batch: String? = null
+                    synchronized(btLock) {
+                        while (btRunning && btOutbox.isEmpty() && !btHasPendingMove) {
+                            btLock.wait()
+                        }
+                        if (!btRunning) return@Thread
+                        if (btOutbox.isEmpty() && btHasPendingMove) {
+                            // 合并窗口：固定等待最多 8ms，期间到达的 Move 继续累加，到点后合并为一条消息。
+                            // 若期间有非 Move 消息进入 outbox，则立刻结束等待并优先发送。
+                            val deadline = System.nanoTime() + 8_000_000L
+                            while (btRunning && btOutbox.isEmpty() && btHasPendingMove) {
+                                val remainingNs = deadline - System.nanoTime()
+                                if (remainingNs <= 0L) break
+                                btLock.wait(remainingNs / 1_000_000L, (remainingNs % 1_000_000L).toInt())
+                            }
+                        }
+                        if (!btRunning) return@Thread
+                        if (btOutbox.isEmpty() && btHasPendingMove) {
+                            val dx = btPendingDx
+                            val dy = btPendingDy
+                            btPendingDx = 0
+                            btPendingDy = 0
+                            btHasPendingMove = false
+                            if (dx != 0 || dy != 0) {
+                                btOutbox.addLast("{\"type\":\"move\",\"dx\":$dx,\"dy\":$dy}")
+                            }
+                        }
+                        if (btOutbox.isEmpty()) continue
+                        val sb = StringBuilder()
+                        while (btOutbox.isNotEmpty()) {
+                            sb.append(btOutbox.removeFirst()).append('\n')
+                        }
+                        batch = sb.toString()
+                    }
+                    val data = batch ?: continue
+                    try {
+                        output.write(data.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    } catch (_: Exception) {
+                        // 写失败由读循环发现断线并触发重连
+                        return@Thread
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "PalmPad-BtWriter").apply {
+            isDaemon = true
+            start()
+        }
+        synchronized(btLock) {
+            btWriterThread = thread
+        }
+    }
+
+    private fun closeBluetoothSocket() {
+        val output: OutputStream?
+        val thread: Thread?
+        synchronized(btLock) {
+            btRunning = false
+            btOutbox.clear()
+            btPendingDx = 0
+            btPendingDy = 0
+            btHasPendingMove = false
+            output = btOutput
+            btOutput = null
+            thread = btWriterThread
+            btWriterThread = null
+            btLock.notifyAll()
+        }
+        try { thread?.join(200L) } catch (_: InterruptedException) {
+        }
         try { output?.close() } catch (_: Exception) {
         }
         val socket = btSocket
@@ -282,6 +368,7 @@ class InputClient(
             }
             is Pong -> {
                 val rtt = (System.currentTimeMillis() - msg.t).coerceAtLeast(0L).toInt()
+                if (useBluetooth) Log.d(TAG, "蓝牙 RTT ${rtt}ms")
                 listener?.onLatency(rtt)
             }
             is ErrorMsg -> {
@@ -302,23 +389,28 @@ class InputClient(
 
     fun send(msg: Message): Boolean {
         if (useBluetooth) {
-            val output = btOutput ?: return false
-            val writer = btWriter ?: return false
-            val json = msg.toJson()
-            return try {
-                writer.execute {
-                    try {
-                        synchronized(btWriteLock) {
-                            output.write((json + "\n").toByteArray(Charsets.UTF_8))
-                            output.flush()
-                        }
-                    } catch (_: Exception) {
-                        // 写失败由读循环发现断线并触发重连
-                    }
+            synchronized(btLock) {
+                if (!btRunning || btOutput == null) return false
+                if (msg is Move) {
+                    // 累积位移，由写线程在合并窗口到期后一次发出
+                    btPendingDx += msg.dx
+                    btPendingDy += msg.dy
+                    btHasPendingMove = true
+                    btLock.notifyAll()
+                    return true
                 }
-                true
-            } catch (_: Exception) {
-                false
+                // 非 Move 消息：先把之前累积的位移冲进队列，保证“先移动再点击”的顺序
+                if (btHasPendingMove) {
+                    if (btPendingDx != 0 || btPendingDy != 0) {
+                        btOutbox.addLast("{\"type\":\"move\",\"dx\":$btPendingDx,\"dy\":$btPendingDy}")
+                    }
+                    btPendingDx = 0
+                    btPendingDy = 0
+                    btHasPendingMove = false
+                }
+                btOutbox.addLast(msg.toJson())
+                btLock.notifyAll()
+                return true
             }
         }
         return webSocket?.send(msg.toJson()) ?: false
@@ -327,9 +419,12 @@ class InputClient(
     private fun startHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
+            // 蓝牙经典链路易进入 sniff 省电模式带来上百毫秒延迟；用更密的保活心跳让链路保持活跃，
+            // Wi-Fi 仍保持 2s 一次心跳。
+            val interval = if (useBluetooth) 300L else 2000L
             while (true) {
                 if (!send(Ping(System.currentTimeMillis()))) break
-                delay(2000)
+                delay(interval)
             }
         }
     }
