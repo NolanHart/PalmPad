@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Windows%2010%2B-blue.svg)](#环境要求)
-[![Version](https://img.shields.io/badge/version-v1.0.0-orange.svg)](https://github.com/NolanHart/PalmPad)
+[![Version](https://img.shields.io/badge/version-v1.0.1-orange.svg)](https://github.com/NolanHart/PalmPad)
 [![Languages](https://img.shields.io/badge/Kotlin%20%2B%20C%23-.NET%208-purple.svg)](#技术栈)
 
 > **把 Android 手机变成 Windows 电脑的无线遥控器**：通用触控板 + 键盘，并为电脑浏览器刷**抖音网页版**做了专属优化（上下滑切视频、双击点赞、单指长按快进、音量键调电脑音量）。
@@ -64,17 +64,17 @@ PalmPad 是一个自研的局域网/蓝牙远程输入工具：手机采集触�
 
 1. **电脑端**：从 [GitHub Releases](https://github.com/NolanHart/PalmPad/releases/latest) 下载 Windows 版本（三种包**功能完全相同**，只是打包方式不同，按需任选其一）：
 
-   | 发布文件（v1.0.0） | 体积 | 需要 .NET 运行时 | 适合谁 |
+   | 发布文件（v1.0.1） | 体积 | 需要 .NET 运行时 | 适合谁 |
    |---|---|---|---|
-   | `PalmPad-v1.0.0-windows-x64-standalone-compressed.exe` | 约 75 MB | 否（自包含，已压缩） | **推荐大多数人**：体积与易用性均衡，下载后直接运行；首次启动会先解压，略慢几秒 |
-   | `PalmPad-v1.0.0-windows-x64-standalone.exe` | 约 179 MB | 否（自包含，未压缩） | 磁盘空间充足、希望**启动最快**的用户 |
-   | `PalmPad-v1.0.0-windows-x64-framework-dependent.exe` | 约 25 MB | 是：需已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) | 开发者或电脑上已经装了 .NET 8 的用户，追求最小体积 |
+   | `PalmPad-v1.0.1-windows-x64-standalone-compressed.exe` | 约 75 MB | 否（自包含，已压缩） | **推荐大多数人**：体积与易用性均衡，下载后直接运行；首次启动会先解压，略慢几秒 |
+   | `PalmPad-v1.0.1-windows-x64-standalone.exe` | 约 179 MB | 否（自包含，未压缩） | 磁盘空间充足、希望**启动最快**的用户 |
+   | `PalmPad-v1.0.1-windows-x64-framework-dependent.exe` | 约 25 MB | 是：需已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) | 开发者或电脑上已经装了 .NET 8 的用户，追求最小体积 |
 
    > 不确定选哪个？选 **standalone-compressed**（约 75 MB）即可：不依赖 .NET 运行时，体积适中。
 
    - 双击运行，Windows 防火墙弹窗时请允许“专用/公用网络”访问（放行 UDP 8766 入站与 TCP 8765）。
 2. **手机端**：安装 APK：
-   - 正式签名版：`android/app/build/outputs/apk/release/app-release.apk`（v1.0.0）
+   - 正式签名版：`android/app/build/outputs/apk/release/app-release.apk`（v1.0.1）
    - 调试版：`android/app/build/outputs/apk/debug/app-debug.apk`
    - 两者签名不同，覆盖安装需先卸载旧版本（会清空应用内配对/设置数据）。
 
@@ -361,7 +361,8 @@ PalmPad/
 - [x] 阶段 6-7：桌面端托盘/最小化后台/开机自启/单实例、单文件 exe、RTT 延迟显示、蓝牙 RFCOMM 连接与延迟优化、热点发现兼容、正式签名 Release APK（v1.0.0）
 - [x] 真机自动回归（WiFi 发现/连接/控制页/RTT/系统返回防误触/蓝牙连接）与桌面端 E2E 17/17
 - [x] 抖音模式网页动作手势扩展：双指左/右/上/下滑 → 评论 `X` / 分享 `V` / 不感兴趣 `R` / 作者主页 `F`
-- [x] GitHub Release v1.0.0 发布（Android APK + Windows 单文件 exe）
+- [x] GitHub Release v1.0.0 发布（Android APK + Windows 三种发布包）
+- [x] v1.0.1：锁定状态下禁用设置与灵敏度调节；抖音模式单指长按快进（→ 键连续发送），取消点赞统一为双击切换
 
 > 详细进度、文件地图、构建与排查记录见 [docs/06-交接文档.md](docs/06-交接文档.md)。
 
