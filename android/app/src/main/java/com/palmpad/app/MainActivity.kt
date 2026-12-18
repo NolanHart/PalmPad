@@ -579,6 +579,7 @@ class MainActivity : AppCompatActivity() {
             onDoubleTap = { handleDouyinDoubleTap() }
             onSingleFingerLongPress = { handleDouyinFastForwardStart() }
             onSingleFingerLongPressEnd = { handleDouyinFastForwardStop() }
+            onSingleFingerRightSwipe = { handleDouyinCommentsToggle() }
             onTwoFingerDoubleTap = { handleDouyinRecommendToggle() }
             onTwoFingerSwipe = { direction -> handleDouyinTwoFingerSwipe(direction) }
             onTwoFingerLongPress = {
@@ -650,8 +651,8 @@ class MainActivity : AppCompatActivity() {
     /**
      * 双指滑动网页动作：
      * ← 分享（仅发送快捷键 V）
-     * → 评论（开关，打开后鼠标移到右侧评论区，单指上下滑滚动评论；关闭后移回视频区）
      * ↓ 作者主页（打开后鼠标移到主页内容区，单指上下滑浏览作者作品）
+     * 评论改为单指右滑（见 handleDouyinCommentsToggle / SwipeView.onSingleFingerRightSwipe）。
      */
     private fun handleDouyinTwoFingerSwipe(direction: String) {
         if (client.state != ConnState.ONLINE) return
@@ -660,7 +661,6 @@ class MainActivity : AppCompatActivity() {
                 client.send(KeyMsg("V", "tap"))
                 Haptics.tick(this)
             }
-            "right" -> handleDouyinCommentsToggle()
             "down" -> handleDouyinOpenAuthorPage()
         }
     }
