@@ -1,20 +1,129 @@
 # PalmPad
 
-> 把 Android 手机变成 Windows 电脑的无线遥控器：通用触控板 + 键盘，并针对**抖音网页版**做专属优化（上下滑切视频、手机音量键调电脑音量）。支持 Wi-Fi 局域网与经典蓝牙两种连接方式。
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Windows%2010%2B-blue.svg)](#环境要求)
+[![Version](https://img.shields.io/badge/version-v1.0.0-orange.svg)](https://github.com/NolanHart/PalmPad)
+[![Languages](https://img.shields.io/badge/Kotlin%20%2B%20C%23-.NET%208-purple.svg)](#技术栈)
 
-PalmPad 是一个自研的远程输入项目：手机端负责采集触摸与按键，通过 WebSocket（Wi-Fi）或 RFCOMM 蓝牙串口发到电脑端；电脑端调用 Windows `SendInput` 产生真实的鼠标/键盘事件。手机不 root、电脑不装驱动。
+> **把 Android 手机变成 Windows 电脑的无线遥控器**：通用触控板 + 键盘，并为电脑浏览器刷**抖音网页版**做了专属优化（上下滑切视频、双击点赞、单指长按取消点赞、音量键调电脑音量）。
 
-连接免配置：手机自动扫描局域网内运行 PalmPad 的电脑并列出，点选即可；**首次连接需输入电脑端显示的 6 位配对码**，配对成功后记住设备、后续免输，陌生人无法接入。发现失败时可手动输入 IP + 端口兜底。
+PalmPad 是一个自研的局域网/蓝牙远程输入工具：手机采集触摸与按键，通过 **Wi-Fi（WebSocket）** 或 **经典蓝牙（RFCOMM SPP）** 发送到电脑端的 `PalmPad`，电脑端调用 Windows `SendInput` 注入真实的鼠标/键盘/音量事件。手机无需 root，电脑无需安装驱动，同一 Wi-Fi 或已配对蓝牙即可使用。
 
-连接页左右分栏：
-- **WiFi（左列）**：自动列出局域网内正在运行 PalmPad 的电脑名称；
-- **蓝牙（右列）**：先在系统蓝牙里让手机与电脑配对，并保持电脑端 PalmPad 运行、电脑蓝牙开启；手机通过 SPP 探测确认电脑端正在运行后才显示电脑名称（不显示耳机/音箱等非电脑设备，也不显示未运行 PalmPad 的电脑）。电脑没有蓝牙、蓝牙未开启或系统不支持时只提示信息，不影响 Wi-Fi 使用。
-- 两种通道共用同一套协议/配对白名单/全部功能；蓝牙无需路由器或同一 Wi-Fi，适合外出或无 Wi-Fi 环境。
-- **手机开热点给电脑用**：手机和电脑仍在同一局域网，WiFi 方案可用；自动发现会额外枚举热点 AP 网卡（默认网络是蜂窝数据时也能发现），找不到时仍可手动输入电脑热点 IP（如 `192.168.43.x:8765`）。
+- 自动发现局域网内运行 PalmPad 的电脑（同时支持手机开热点给电脑用的场景），点选即可连接；
+- **首次连接需输入电脑端显示的 6 位配对码**，配对成功后记住设备、后续免输；
+- 连接页 WiFi / 蓝牙左右分栏，只显示正在运行 PalmPad 的电脑名称；
+- 双模式：**触控板模式**（通用鼠标/键盘/滚动）与**抖音模式**（全屏盲操手势），共享同一条连接，切换不重连。
 
-App 有两个模式页面，共享同一条连接：
-- **触控板模式**——通用操作：指针移动、点击、滚动、文字输入。
-- **抖音模式**——为电脑浏览器刷 douyin.com 优化：盲操手势（上/下滑切视频、单击暂停/播放、双击点赞、单指长按取消点赞、双指双击推荐/取消推荐、双指长按解锁内嵌触控板、解锁后再次双指长按重新上锁）、手机物理音量键调电脑音量；模式默认上锁，防止误触切回触控板模式。
+## 功能特性
+
+- **双传输通道**
+  - Wi-Fi：UDP 广播自动发现 + WebSocket 控制，低延迟；
+  - 经典蓝牙：RFCOMM SPP 透传，同一套 JSON 协议，无需路由器/同一 Wi-Fi；Wi-Fi 不可用或 PC 蓝牙未开启时自动降级。
+- **安全连接**
+  - 6 位一次性配对码（每次启动刷新、仅内存）+ `device_id` 白名单持久化；
+  - 未配对设备无法注入任何输入；电脑端支持删除单个设备/重置配对码。
+- **触控板模式**
+  - 单指相对移动、轻触左键（双击=双击）、长按右键、双指自然滚动；
+  - 右侧可调宽抖音滑动条（12%–50%，最大半屏，宽度持久化）；
+  - 顶部锁图标一键锁定全部触控输入，防止躺着/手持误触；
+  - 返回图标与系统返回键均需 2 秒内连点两次，锁定时禁用。
+- **键盘输入**
+  - 文本输入框实时同步（支持中文输入法上屏文本与退格）；
+  - Esc/Tab/方向键/回车/退格；复制/粘贴/剪切/撤销/全选（Ctrl 组合键）、Alt+Tab。
+- **抖音模式（为盲操设计）**
+  - 单指上/下滑切视频，单击暂停/播放，双击点赞/取消点赞（`Z`），单指长按取消点赞；
+  - 双指双击推荐/取消推荐（`P`，严格判定间隔/位移），双指长按解锁内嵌触控板，再次双指长按重新上锁；
+  - 手机物理音量键仅在抖音模式接管电脑音量；
+  - 模式默认上锁，防止误触切回触控板模式或断开连接；
+  - 触觉反馈区分点赞/取消/推荐/解锁，不依赖看屏幕。
+- **桌面端体验**
+  - WinForms 界面（标题 `PalmPad`）、系统托盘、关闭/最小化到后台、开机自启（当前用户免管理员）；
+  - 单实例保护：重复启动会唤醒已运行窗口；端口冲突时友好提示不崩溃；
+  - 自包含单文件 exe（无需预先安装 .NET 运行时）。
+- **其他**
+  - 应用内 RTT 延迟显示（≤60ms 青色，否则橙色）；
+  - 蓝牙通道 Move 合并、批量写入与高频保活优化；
+  - 暗色主题界面，夜间使用不刺眼。
+
+## 环境要求
+
+| 端 | 要求 |
+|---|---|
+| 手机 | Android 8.0（API 26）及以上；需要 Wi-Fi 或经典蓝牙（可选）；权限见[权限与隐私](#权限与隐私说明) |
+| 电脑 | Windows 10（推荐 2004/19041 及以上）/ Windows 11，x64；使用发布版单文件 exe 无需安装 .NET 运行时 |
+| 蓝牙（可选） | 手机与电脑需先在系统蓝牙中配对；电脑需有经典蓝牙适配器并开启蓝牙 |
+| 构建电脑端 | .NET SDK 8.0 及以上（实测 .NET SDK 10 可编译 `net8.0-windows10.0.19041.0`）；Windows 桌面 |
+| 构建手机端 | JDK 17+（实测 Java 21 Temurin）、Android SDK Platform 35、Build-Tools；Gradle Wrapper 8.11.1、AGP 8.7.2、Kotlin 2.2.10 |
+| 运行 E2E | .NET SDK，且运行前需先停止已启动的桌面端（端口冲突） |
+
+> 手机端不要求 Google 服务；不需要 root。部分 ROM（如 ColorOS）的系统双指长按识屏会与抖音模式手势冲突，见 [FAQ](#常见问题-faq)。
+
+## 安装与构建
+
+### 直接使用（推荐）
+
+1. **电脑端**：下载或使用已构建的 `PalmPad.exe`（单文件自包含）：
+   - 源码发布产物路径：`desktop/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/PalmPad.exe`
+   - 双击运行，Windows 防火墙弹窗时请允许“专用/公用网络”访问（放行 UDP 8766 入站与 TCP 8765）。
+2. **手机端**：安装 APK：
+   - 正式签名版：`android/app/build/outputs/apk/release/app-release.apk`（v1.0.0）
+   - 调试版：`android/app/build/outputs/apk/debug/app-debug.apk`
+   - 两者签名不同，覆盖安装需先卸载旧版本（会清空应用内配对/设置数据）。
+
+```powershell
+# 通过 ADB 安装（示例）
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r android\app\build\outputs\apk\release\app-release.apk
+```
+
+### 从源码构建桌面端
+
+```powershell
+cd desktop
+dotnet build                 # 编译 Debug 版
+dotnet run --no-build        # 启动（也可以运行 bin\Debug\...\PalmPad.exe）
+
+# 发布自包含单文件 exe（无需目标机安装 .NET）
+dotnet publish -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None
+```
+
+### 从源码构建 Android 端
+
+```powershell
+cd android
+.\gradlew assembleDebug --no-daemon     # 调试 APK
+.\gradlew assembleRelease --no-daemon   # 正式签名 Release APK
+```
+
+正式 Release 签名读取本地 `android/keystore.properties`（**不入库**）；没有该文件时自动回退 debug 签名。需要自行签名时，在该文件中写入：
+
+```properties
+storeFile=your-release.jks
+storePassword=你的密码
+keyAlias=你的别名
+keyPassword=你的密码
+```
+
+> 仓库作者本地已生成 `android/palmpad-release.jks`（alias `palmpad`），与 `keystore.properties` 一起被 `.gitignore` 忽略；发布/升级 Release APK 时需保留同一 keystore，否则无法覆盖安装。
+
+### 运行端到端自检（桌面端）
+
+```powershell
+# 运行前必须先停掉正在运行的 PalmPad 进程（占用 TCP 8765 / UDP 8766）
+cd tests\PalmPad.E2E
+dotnet run
+# 预期输出：结果: 17 通过, 0 失败
+```
+
+## 快速开始
+
+1. **启动电脑端**：运行 `PalmPad.exe`，窗口会显示绿色 6 位配对码与局域网监听信息；关闭窗口/最小化会隐藏到系统托盘并继续在后台运行。需要开机自启可勾选“开机自启动（当前用户，最小化到托盘）”。
+2. **手机连接电脑**：
+   - **WiFi**：打开 App 自动扫描，左列会列出正在运行 PalmPad 的电脑名称，点选后首次输入电脑端显示的 6 位配对码；
+   - **蓝牙**：先在系统蓝牙中让手机与电脑配对并保持电脑端运行、电脑蓝牙开启；右列通过 SPP 探测确认运行中的电脑后显示名称，点选连接（首次同样需要配对码）；
+   - **手动兜底**：右上角 `+` 输入 `电脑IP:8765`（电脑开热点时可用电脑热点网卡 IP，如 `192.168.43.x:8765`）。
+3. **开始控制**：连接成功后进入控制页，默认触控板模式；顶部标签可切换到抖音模式，两模式共享连接不重连。
+4. **抖音模式准备**：电脑浏览器打开并登录 `douyin.com`，确保页面焦点在视频区域；手机切到「抖音模式」，按下方手势表操作即可。
 
 ## 手势与按键操作速查表
 
@@ -87,57 +196,142 @@ App 有两个模式页面，共享同一条连接：
 | 手机顶部 `xxms` | RTT 延迟显示（≤60ms 青色，否则橙色） |
 | 电脑端关闭按钮 / 最小化 | 隐藏到系统托盘，服务继续在后台运行 |
 | 系统托盘图标双击 / 右键 | 双击恢复主窗口 / 右键菜单（显示主窗口、退出 PalmPad） |
-| 再次打开 PalmPad | 单实例保护：不会再开第二套服务，而是把已运行的窗口（含托盘隐藏状态）唤到前台 |
+| 再次打开 PalmPad | 单实例保护：不会启动第二套服务，会唤醒已运行的窗口（含托盘隐藏状态） |
 | 电脑端「开机自启动」复选框 | 写入当前用户启动项，以 `--tray` 启动后最小化到托盘 |
 
-## 目录
+## 常用命令与配置说明
 
-| 文档 | 内容 |
-|---|---|
-| [需求规格](docs/01-需求规格.md) | 功能清单、非功能需求、明确不做的事、验收标准 |
-| [架构设计](docs/02-架构设计.md) | 分层、模块、关键设计决策、端到端时序 |
-| [通信协议](docs/03-通信协议.md) | WebSocket 消息格式、字段定义、错误码 |
-| [开发计划](docs/04-开发计划.md) | 七阶段拆解、每阶段交付物与验收点 |
-| [风险与决策记录](docs/05-风险与决策记录.md) | 技术风险、待验证项、关键决策（ADR） |
+### 常用命令
+
+```powershell
+# 桌面端
+cd desktop
+dotnet build
+dotnet run --no-build
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None
+
+# 端到端自检（先停桌面端进程）
+cd tests\PalmPad.E2E
+dotnet run
+
+# Android
+cd android
+.\gradlew assembleDebug --no-daemon
+.\gradlew assembleRelease --no-daemon
+
+# 安装与查看日志
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" logcat -s PalmPad DiscoveryClient InputClient
+```
+
+### 配置与数据位置
+
+| 配置项 | 默认值 | 存储位置 |
+|---|---|---|
+| 指针灵敏度 | 70%（0.7x），范围 25%–200% | 手机 `SharedPreferences`（`palmpad_settings`） |
+| 右侧抖音滑动区宽度 | 18%，范围 12%–50% | 手机 `SharedPreferences`（`palmpad_settings`） |
+| 手机设备 ID / 已配对电脑标记 | 自动生成 UUID | 手机 `SharedPreferences`（`palmpad_pairing`） |
+| 电脑端监听端口 | UDP 发现 8766 / TCP 控制 8765 / 蓝牙 RFCOMM SPP | 固定 |
+| 电脑端配对码 | 每次启动随机 6 位 | 仅内存，不落盘 |
+| 电脑端已配对白名单 | — | `%APPDATA%\PalmPad\paired.json` |
+| 开机自启动 | 关闭 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 值 `PalmPad`（`"PalmPad.exe" --tray`） |
+| 蓝牙服务 UUID | `00001101-0000-1000-8000-00805F9B34FB` | 固定（手机/电脑一致） |
+
+> 手机端灵敏度与服务端 `Session.Sensitivity` 不要同时调为非 1，否则会双重放大；服务端默认 1.0。
+
+## 常见问题 FAQ
+
+**Q：手机扫不到电脑怎么办？**
+1. 确认电脑端 `PalmPad.exe` 正在运行（可能隐藏在系统托盘），按 `Ctrl+Shift+Esc` 或托盘图标查看；
+2. 检查 Windows 防火墙是否放行 UDP 8766 入站与 TCP 8765（网络为“公用”时也要允许）；
+3. 关闭路由器的 AP 隔离；手机开热点给电脑用时，确认手机与电脑都在同一热点网段；
+4. 仍不行时，在连接页点右上角 `+`，手动输入电脑 IP:端口（电脑热点场景可用 `ipconfig` 查看热点网卡 IP）。
+
+**Q：首次连接为什么要配对码？**
+为了防止同一局域网/附近任意设备都能控制你的电脑。配对码显示在电脑端窗口、每次启动刷新、仅内存保存；配对成功后写入白名单，下次免输。电脑端可删除单个设备或重置配对码使全部失效。
+
+**Q：蓝牙列看不到电脑？**
+1. 手机与电脑必须先在**系统蓝牙**中完成配对；电脑蓝牙需开启，电脑端 PalmPad 需运行；
+2. Windows 若无法被连接，请在蓝牙设置中勾选“允许蓝牙设备查找此电脑”；
+3. Android 12+ 首次点击蓝牙列的“需要蓝牙权限”授权；
+4. 蓝牙列显示“正在查找运行 PalmPad 的电脑…”时请稍等几秒（离线已配对电脑有约 5 秒探测等待）；未找到可点击提示重试。
+
+**Q：双指长按没有反应 / 触发了系统功能？**
+ColorOS（OPPO/realme/一加）默认会触发“识屏/智慧识屏”，请到「设置 → 小布助手（或便捷工具/特色功能）→ 识屏/智慧识屏」关闭。其他系统请检查华为/荣耀“智慧识屏”、小米/澎湃“小爱识屏/三指截屏”、vivo“智慧识屏/超级截屏”、三星“动作与手势”等是否占用双指长按；本应用不使用三指手势（避免 ColorOS 小布记忆/截屏冲突）。
+
+**Q：抖音模式手势没反应？**
+- 点赞/取消点赞使用网页快捷键 `Z`，推荐/取消推荐使用 `P`，需要**已登录抖音**且页面焦点在视频区域；若焦点在搜索框/评论输入框，`Z`/`P` 会变成输入字符，请先用解锁后的内嵌触控板点一下视频区域。
+- 蓝牙连接延迟高于 Wi-Fi（已优化）；若偶发高延迟可尝试关闭电脑蓝牙适配器的省电选项。
+
+**Q：抖音模式为什么切不回触控板模式？**
+抖音模式默认上锁，防止躺着误触切回；点顶部锁图标解锁后再切换。触控板模式也可用同一锁图标锁定全部触控输入。
+
+**Q：电脑端窗口关掉后连不上了？**
+关闭按钮/最小化只是隐藏到系统托盘，服务仍在后台；请双击托盘中的 PalmPad 图标恢复窗口。要真正退出请用托盘右键「退出 PalmPad」。
+
+**Q：再次双击 exe 没反应 / 端口被占用？**
+PalmPad 是单实例的：再次启动会把已有窗口（即使隐藏在托盘）唤到前台。若提示端口被占用，请检查是否被其他程序占用 TCP 8765 / UDP 8766。
+
+**Q：手机开热点给电脑用能用吗？**
+可以。手机和电脑仍在同一局域网；App 自动发现会枚举热点 AP 网卡（默认网络为蜂窝数据时也能发现），找不到时手动输入电脑热点 IP（如 `192.168.43.x:8765`）。
+
+**Q：正式版 APK 能直接覆盖安装调试版吗？**
+不能：Release 与 Debug 签名不同，需要先卸载旧版再安装；卸载会清空 App 内配对与设置数据。
+
+## 权限与隐私说明
+
+### 隐私承诺
+
+- **无账号、无云端、无遥测**：PalmPad 不注册、不登录、不上传任何使用数据，不嵌入统计/广告 SDK；
+- **仅本地通信**：手机与电脑通过局域网 WebSocket 或经典蓝牙 RFCOMM 直接通信；配对码、输入事件只在本机与你的电脑之间传输；
+- **不读取无关数据**：不访问通讯录、短信、照片、麦克风、摄像头、位置信息或文件存储；文本输入仅发送你在键盘面板里实际输入的内容；
+- **本机存储**：手机端仅保存设备 ID、已配对标记、灵敏度与滑动区宽度；电脑端仅保存已配对设备白名单 `%APPDATA%\PalmPad\paired.json`，开启开机自启时写入当前用户启动项；
+- **安全边界**：首次连接强制 6 位配对码认证 + 白名单，未配对设备无法注入输入；传输未额外加密（局域网/蓝牙链路本身），建议仅在可信网络中使用，公共 Wi-Fi 下请配合配对码与系统防火墙使用。
+
+### Android 权限清单
+
+| 权限 | 用途 | 说明 |
+|---|---|---|
+| `INTERNET` | 连接电脑 WebSocket | 局域网通信 |
+| `ACCESS_WIFI_STATE` / `ACCESS_NETWORK_STATE` | UDP 广播发现、获取本机 Wi-Fi 状态 | 不用于定位 |
+| `VIBRATE` | 点赞/解锁/上锁等触觉反馈 | 可在系统设置关闭 |
+| `BLUETOOTH` / `BLUETOOTH_ADMIN`（Android 11 及以下） | 蓝牙连接与已配对设备列表 | 仅旧版本系统使用 |
+| `BLUETOOTH_CONNECT`（Android 12+） | 读取已配对蓝牙设备并发起 RFCOMM 连接 | 连接页蓝牙列点击授权；不申请蓝牙扫描/定位权限 |
+
+> 电脑端仅访问 `%APPDATA%\PalmPad` 保存配对白名单，并在用户主动勾选开机自启时读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `PalmPad` 项；不安装系统服务/驱动。
 
 ## 技术栈
 
 | 端 | 语言 / 框架 | 关键库 |
 |---|---|---|
-| 手机 | Kotlin + Android View | OkHttp（WebSocket）、Coroutines |
-| 电脑 | C# / .NET 8 | `System.Net.WebSockets`、`user32.dll` P/Invoke |
-| 传输 | WebSocket over TCP / 经典蓝牙 RFCOMM（SPP） | JSON 文本帧 / 换行分帧 |
+| 手机 | Kotlin + Android View | OkHttp（WebSocket）、Coroutines、Material |
+| 电脑 | C# / .NET 8 + WinForms | `System.Net.WebSockets`、`user32.dll` P/Invoke、`InTheHand.Net.Bluetooth`（32feet 4.2.2，蓝牙 RFCOMM） |
+| 传输 | Wi-Fi WebSocket over TCP / 经典蓝牙 RFCOMM（SPP） | JSON 文本帧；蓝牙按换行分帧 |
 
 ## 项目结构
 
 ```
 PalmPad/
 ├── README.md
-├── docs/
-├── android/          # Android Studio 工程（Kotlin）
-├── desktop/          # .NET 8 WinForms 工程（C#）
-└── tests/            # 桌面端端到端自检（PalmPad.E2E）
+├── LICENSE
+├── docs/                  # 需求、架构、协议、开发计划、风险、交接文档
+├── android/               # Android Studio 工程（Kotlin）
+├── desktop/               # .NET 8 WinForms 工程（C#）
+└── tests/PalmPad.E2E/     # 桌面端端到端自检
 ```
 
-## 使用提示（系统手势冲突）
-
-抖音模式的「**双指长按**」手势（解锁内嵌触控板，解锁后再次双指长按重新上锁）可能被手机系统的双指长按功能截获，触发系统功能而不是解锁/上锁触控板。使用前请检查并关闭冲突的系统手势：
-
-> 提示：抖音模式的点赞/取消点赞通过抖音电脑版键盘快捷键 `Z` 实现（按一次点赞、再按一次取消），推荐/取消推荐通过双指双击发送 `P`；这些快捷键需要页面焦点在视频区域且已登录抖音。若焦点在输入框内（如刚点过搜索框/评论框），按键会变成输入字符，请先切回视频区域再操作。
-
-- **ColorOS（OPPO / realme / 一加）**：双指长按默认会触发系统「识屏 / 智慧识屏」（如小布识屏）。请到「设置 → 小布助手（或 便捷工具 / 特色功能）→ 识屏 / 智慧识屏」中关闭该功能。
-- **其他安卓系统**：同样请留意系统是否占用了双指长按或多指手势，例如华为/荣耀「智慧识屏」、小米/澎湃 OS「小爱识屏 / 三指截屏 / 多指手势」、vivo「智慧识屏 / 超级截屏」、三星「动作与手势」等；如有冲突请关闭对应功能或改掉对应手势。
-- 若双指长按仍无反应，优先排查系统手势拦截（可先用其他 App 测试双指长按会不会触发系统功能）。
-- 蓝牙连接请确认：手机与电脑已在系统蓝牙中配对（Windows 电脑需打开蓝牙；若 PC 无法被连接，可在 Windows 蓝牙设置中勾选“允许蓝牙设备查找此电脑”）；Android 12+ 首次使用需在连接页蓝牙列点击“需要蓝牙权限”授权；蓝牙列显示“正在查找运行 PalmPad 的电脑…”时请稍等几秒；蓝牙连接延迟通常高于 Wi-Fi（已做 Move 合并、批量写入与高频保活优化，实测 RTT 多在 16–60ms，偶发 90–100ms）。
+相关文档：[需求规格](docs/01-需求规格.md) · [架构设计](docs/02-架构设计.md) · [通信协议](docs/03-通信协议.md) · [开发计划](docs/04-开发计划.md) · [风险与决策记录](docs/05-风险与决策记录.md) · [交接文档](docs/06-交接文档.md)
 
 ## 工作状态
 
-- [x] 需求与范围确认（含抖音增强模式）
-- [x] 架构与协议设计（含音量控制协议、UDP 发现、配对码认证）
 - [x] 阶段 0-2：发现/配对/握手、指针移动与点击、双指滚动、长按右键、暗色双页 UI 与可调抖音滑动条
 - [x] 阶段 3：键盘输入（电脑端 Unicode 文本 + 虚拟键码注入，手机端键盘面板与常用组合键）
-- [x] 阶段 4-5：触控板 / 抖音双模式切换（共享连接）；抖音模式全屏手势（上下滑切视频、单击暂停/播放、双击点赞、单指长按取消点赞、双指双击推荐/取消推荐、双指长按解锁内嵌触控板并在再次双指长按时重新上锁）；手机音量键调电脑音量；抖音模式默认上锁防止误触切回触控板模式；触控板模式顶部锁图标防误触
-- [x] 阶段 6-7：桌面端系统托盘/最小化后台/开机自启、单文件 exe 发布、应用内 RTT 延迟显示；经典蓝牙 RFCOMM 连接；热点/多网卡自动发现兼容；正式签名 Release APK（v1.0.0，`android\app\build\outputs\apk\release\app-release.apk`，签名 keystore 仅保存在本地 `android/palmpad-release.jks` 不入库）
-- [ ] 真机最终回归（可选：正式签名 APK 与 debug 版签名不同，覆盖安装需先卸载旧版）
+- [x] 阶段 4-5：触控板 / 抖音双模式切换（共享连接）；抖音模式全屏盲操手势；音量键调电脑音量；防误触锁定
+- [x] 阶段 6-7：桌面端托盘/最小化后台/开机自启/单实例、单文件 exe、RTT 延迟显示、蓝牙 RFCOMM 连接与延迟优化、热点发现兼容、正式签名 Release APK（v1.0.0）
+- [ ] 后续可选：真机最终回归、更多手势/网页动作扩展
 
 > 详细进度、文件地图、构建与排查记录见 [docs/06-交接文档.md](docs/06-交接文档.md)。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 NolanHart。
