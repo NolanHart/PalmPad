@@ -1,0 +1,31 @@
+# .NET 构建产物
+desktop/bin/
+desktop/obj/
+tests/**/bin/
+tests/**/obj/
+*.user
+
+# Android / Gradle 构建产物
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/captures/
+android/local.properties
+*.apk
+*.aab
+*.iml
+
+# 签名文件
+*.keystore
+*.jks
+
+# IDE
+.idea/
+.vs/
+.vscode/
+*.suo
+
+# 系统文件
+Thumbs.db
+.DS_Store

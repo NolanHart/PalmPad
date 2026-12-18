@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 全局深色主题：夜间使用不刺眼；强制关闭系统浅色/深色反转导致的白底问题。 -->
+    <style name="Theme.PalmPad" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">#8BC34A</item>
+        <item name="colorPrimaryVariant">#689F38</item>
+        <item name="colorOnPrimary">#1A1A1A</item>
+        <item name="colorSecondary">#8BC34A</item>
+        <item name="colorSecondaryVariant">#689F38</item>
+        <item name="colorOnSecondary">#1A1A1A</item>
+        <item name="colorSurface">#262626</item>
+        <item name="colorOnSurface">#E8E8E8</item>
+        <item name="android:colorBackground">#1A1A1A</item>
+        <item name="android:windowBackground">#1A1A1A</item>
+        <item name="android:statusBarColor">#1A1A1A</item>
+        <item name="android:navigationBarColor">#1A1A1A</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:textColorPrimary">#E8E8E8</item>
+        <item name="android:textColorSecondary">#9A9A9A</item>
+        <item name="alertDialogTheme">@style/Theme.PalmPad.Dialog</item>
+    </style>
+
+    <style name="Theme.PalmPad.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="colorSurface">#262626</item>
+        <item name="colorOnSurface">#E8E8E8</item>
+        <item name="android:textColorPrimary">#E8E8E8</item>
+        <item name="android:textColorSecondary">#9A9A9A</item>
+        <item name="android:colorBackground">#1E1E1E</item>
+        <item name="android:windowBackground">#1E1E1E</item>
+        <item name="colorAccent">#8BC34A</item>
+        <item name="colorPrimary">#8BC34A</item>
+        <item name="android:textColorHint">#6E6E6E</item>
+    </style>
+</resources>

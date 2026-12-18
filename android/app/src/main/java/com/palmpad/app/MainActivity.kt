@@ -1,0 +1,679 @@
+package com.palmpad.app
+
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.InputType
+import android.text.TextUtils
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import com.palmpad.app.discovery.DiscoveryClient
+import com.palmpad.app.net.ConnState
+import com.palmpad.app.net.InputClient
+import com.palmpad.app.pairing.PairingStore
+import com.palmpad.app.protocol.Click
+import com.palmpad.app.protocol.Scroll
+import com.palmpad.app.settings.Settings
+import com.palmpad.app.touchpad.SwipeStripView
+import com.palmpad.app.touchpad.TouchpadView
+import com.palmpad.app.ui.IconType
+import com.palmpad.app.ui.IconView
+import com.palmpad.app.ui.Palette
+import com.palmpad.app.ui.ResizeHandleView
+import com.palmpad.app.ui.dp
+import com.palmpad.app.ui.rectRipple
+import com.palmpad.app.ui.roundedRipple
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * 主界面（深色主题）：
+ * - 连接电脑页：顶部标题栏（菜单/标题/添加）、Wifi 分组下的电脑列表；
+ * - 触控控制页：顶部设备栏、左侧触控板、右侧可调宽度的抖音上下滑控制条
+ *   （拖拽分隔条调节，最大半屏）、底部鼠标三键与工具栏。
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var store: PairingStore
+    private lateinit var settings: Settings
+    private lateinit var client: InputClient
+
+    // 连接页
+    private lateinit var connectPanel: LinearLayout
+    private lateinit var connectStatus: TextView
+    private lateinit var deviceContainer: LinearLayout
+    private val devices = mutableListOf<DiscoveryClient.Device>()
+
+    // 触控页
+    private lateinit var controlPanel: LinearLayout
+    private lateinit var deviceNameText: TextView
+    private lateinit var touchpad: TouchpadView
+    private lateinit var strip: SwipeStripView
+    private lateinit var resizeHandle: ResizeHandleView
+    private lateinit var contentRow: LinearLayout
+    private lateinit var mouseButtonRow: LinearLayout
+
+    private var pendingDeviceName = "已连接电脑"
+    private var stripWidthPx = 0
+    private var rowWidthPx = 0
+    private var draggingStrip = false
+    private var pairingDialog: AlertDialog? = null
+
+    @Volatile
+    private var scanning = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        store = PairingStore(this)
+        settings = Settings(this)
+        client = InputClient(store, lifecycleScope)
+        client.listener = object : InputClient.Listener {
+            override fun onState(state: ConnState) = syncState(state)
+            override fun onLog(message: String) = appendLog(message)
+            override fun onPairingRequired() = runOnUiThread { showPairingDialog() }
+            override fun onConnected() = runOnUiThread {
+                Toast.makeText(this@MainActivity, "已连接，可以开始控制", Toast.LENGTH_SHORT).show()
+            }
+            override fun onError(code: Int, message: String) = runOnUiThread {
+                if (code == 2002) {
+                    Toast.makeText(this@MainActivity, "配对码错误，请重新输入", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "错误 $code: $message", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        buildUi()
+        scanDevices()
+    }
+
+    // ---------- 界面构建 ----------
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+        }
+        buildConnectPanel()
+        buildControlPanel()
+        root.addView(connectPanel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(controlPanel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        controlPanel.visibility = View.GONE
+        setContentView(root)
+
+        // 适配全面屏：内容避开状态栏/导航栏，背景仍铺满。
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
+    }
+
+    private fun buildConnectPanel() {
+        connectPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+        }
+
+        // 顶部栏：菜单、标题、添加（手动输入）
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Palette.bar)
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        val menuBtn = IconView(this, IconType.MENU, Palette.textPrimary, 44, 22).apply {
+            contentDescription = "重新扫描"
+            background = rectRipple(0x22FFFFFF)
+            setOnClickListener { scanDevices() }
+        }
+        topBar.addView(menuBtn)
+        val title = TextView(this).apply {
+            text = "连接电脑"
+            textSize = 20f
+            setTextColor(Palette.textPrimary)
+        }
+        topBar.addView(title, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+        val addBtn = IconView(this, IconType.PLUS, Palette.accent, 44, 24).apply {
+            contentDescription = "手动输入地址"
+            background = rectRipple(0x33FFFFFF)
+            setOnClickListener { showManualDialog() }
+        }
+        topBar.addView(addBtn)
+        connectPanel.addView(topBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+        connectPanel.addView(divider())
+
+        connectStatus = TextView(this).apply {
+            text = "准备扫描…"
+            textSize = 13f
+            setTextColor(Palette.textSecondary)
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        connectPanel.addView(connectStatus)
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        deviceContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+        }
+        scroll.addView(deviceContainer, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        connectPanel.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun buildControlPanel() {
+        controlPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+        }
+
+        // 顶部栏：返回、设备名、刷新
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Palette.bar)
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        val backBtn = IconView(this, IconType.BACK, Palette.textPrimary, 44, 22).apply {
+            contentDescription = "返回连接页"
+            background = rectRipple(0x22FFFFFF)
+            setOnClickListener {
+                client.disconnect()
+                showPanel(false)
+                scanDevices()
+            }
+        }
+        topBar.addView(backBtn)
+        topBar.addView(IconView(this, IconType.MONITOR, Palette.accent, 30, 19),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = dp(2) })
+        deviceNameText = TextView(this).apply {
+            text = pendingDeviceName
+            textSize = 18f
+            setTextColor(Palette.textPrimary)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        topBar.addView(deviceNameText, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(8)
+            marginEnd = dp(4)
+        })
+        val refreshBtn = IconView(this, IconType.REFRESH, Palette.textPrimary, 44, 21).apply {
+            contentDescription = "重新扫描设备"
+            background = rectRipple(0x22FFFFFF)
+            setOnClickListener {
+                client.disconnect()
+                showPanel(false)
+                scanDevices()
+            }
+        }
+        topBar.addView(refreshBtn)
+        controlPanel.addView(topBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+        controlPanel.addView(divider())
+
+        // 中间主区：触控板 + 可拖动分隔条 + 抖音上下滑控制条
+        contentRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.touchpadBg)
+        }
+        touchpad = TouchpadView(this).apply {
+            sensitivity = settings.sensitivity
+            onInput = { msg -> if (client.state == ConnState.ONLINE) client.send(msg) }
+        }
+        contentRow.addView(touchpad, LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+
+        resizeHandle = ResizeHandleView(this)
+        contentRow.addView(resizeHandle, LinearLayout.LayoutParams(dp(18),
+            LinearLayout.LayoutParams.MATCH_PARENT))
+
+        strip = SwipeStripView(this).apply {
+            onStep = { up ->
+                if (client.state == ConnState.ONLINE) {
+                    // 上滑/▲ = 下一个视频（lines=+1）；下滑/▼ = 上一个视频（lines=-1）。
+                    client.send(Scroll(if (up) 1 else -1))
+                }
+            }
+        }
+        val initialStrip = (resources.displayMetrics.widthPixels *
+            settings.swipePanelPercent / 100).coerceAtLeast(dp(56))
+        contentRow.addView(strip, LinearLayout.LayoutParams(initialStrip,
+            LinearLayout.LayoutParams.MATCH_PARENT))
+
+        resizeHandle.onDragStart = {
+            draggingStrip = true
+            stripWidthPx = strip.layoutParams.width
+            rowWidthPx = contentRow.width
+        }
+        resizeHandle.onDrag = { dx ->
+            if (rowWidthPx > 0) {
+                val minW = (rowWidthPx * Settings.MIN_SWIPE_PANEL / 100f).toInt()
+                val maxW = (rowWidthPx * Settings.MAX_SWIPE_PANEL / 100f).toInt()
+                val target = (stripWidthPx - dx).roundToInt().coerceIn(minW, maxW)
+                stripWidthPx = target
+                applyStripWidth(target)
+            }
+        }
+        resizeHandle.onDragEnd = {
+            draggingStrip = false
+            if (rowWidthPx > 0) {
+                settings.swipePanelPercent = (stripWidthPx * 100f / rowWidthPx).roundToInt()
+            }
+        }
+        contentRow.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+            val w = r - l
+            if (w > 0 && w != rowWidthPx) {
+                rowWidthPx = w
+                if (!draggingStrip) {
+                    val minW = (w * Settings.MIN_SWIPE_PANEL / 100f).toInt()
+                    val maxW = (w * Settings.MAX_SWIPE_PANEL / 100f).toInt()
+                    val target = (w * settings.swipePanelPercent / 100f).roundToInt()
+                        .coerceIn(minW, maxW)
+                    stripWidthPx = target
+                    applyStripWidth(target)
+                }
+            }
+        }
+        controlPanel.addView(contentRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // 鼠标三键：左键（宽）/ 中键（窄）/ 右键（宽）
+        mouseButtonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.bg)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        addMouseButton("左键", 3f, "left", 14f)
+        addMouseButton("中键", 1f, "middle", 12f)
+        addMouseButton("右键", 3f, "right", 14f)
+        controlPanel.addView(mouseButtonRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+
+        // 底部工具栏
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Palette.bar)
+        }
+        addToolItem(toolbar, IconType.MENU, Palette.textPrimary, "设置") { showSettingsDialog() }
+        addToolItem(toolbar, IconType.TOUCHPAD, Palette.accent, "触控板") { }
+        addToolItem(toolbar, IconType.GLOBE, Palette.textSecondary, "浏览器") {
+            toast("浏览器远程控制将在后续版本提供")
+        }
+        addToolItem(toolbar, IconType.KEYBOARD, Palette.textSecondary, "键盘") {
+            toast("键盘输入将在阶段 3 提供")
+        }
+        val ctrl = TextView(this).apply {
+            text = "Ctrl"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Palette.textSecondary)
+            gravity = Gravity.CENTER
+            background = rectRipple(0x22FFFFFF)
+            isClickable = true
+            contentDescription = "组合键"
+            setOnClickListener { toast("组合键将在阶段 3 提供") }
+        }
+        toolbar.addView(ctrl, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        addToolItem(toolbar, IconType.ARROW_RIGHT, Palette.textSecondary, "收起/展开鼠标键") {
+            mouseButtonRow.visibility =
+                if (mouseButtonRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        controlPanel.addView(toolbar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+    }
+
+    private fun addMouseButton(label: String, weight: Float, button: String, textSizeSp: Float) {
+        val tv = TextView(this).apply {
+            text = label
+            textSize = textSizeSp
+            setTextColor(Palette.textSecondary)
+            gravity = Gravity.CENTER
+            background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(3).toFloat())
+            isClickable = true
+            setOnClickListener {
+                if (client.state == ConnState.ONLINE) client.send(Click(button, "tap"))
+            }
+        }
+        val lp = LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        }
+        mouseButtonRow.addView(tv, lp)
+    }
+
+    private fun addToolItem(
+        toolbar: LinearLayout,
+        type: IconType,
+        color: Int,
+        desc: String,
+        onClick: () -> Unit,
+    ) {
+        val view = IconView(this, type, color, 44, 22).apply {
+            contentDescription = desc
+            background = rectRipple(0x22FFFFFF)
+            setOnClickListener { onClick() }
+        }
+        toolbar.addView(view, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+    }
+
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(Palette.divider)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 1.coerceAtLeast(1))
+    }
+
+    private fun applyStripWidth(px: Int) {
+        if (!::strip.isInitialized) return
+        val lp = strip.layoutParams ?: return
+        if (lp.width != px) {
+            lp.width = px
+            strip.layoutParams = lp
+        }
+    }
+
+    // ---------- 状态与交互 ----------
+
+    private fun syncState(state: ConnState) {
+        runOnUiThread {
+            when (state) {
+                ConnState.ONLINE -> {
+                    dismissPairingDialog()
+                    deviceNameText.text = pendingDeviceName
+                    showPanel(true)
+                }
+                ConnState.IDLE -> {
+                    showPanel(false)
+                    if (!scanning) connectStatus.text = "未连接"
+                }
+                ConnState.CONNECTING -> {
+                    showPanel(false)
+                    connectStatus.text = "连接中…"
+                }
+                ConnState.RECONNECTING -> {
+                    showPanel(false)
+                    connectStatus.text = "重连中…"
+                }
+                ConnState.ERROR -> {
+                    showPanel(false)
+                    connectStatus.text = "连接错误"
+                }
+            }
+        }
+    }
+
+    /** 切换连接页/控制页；仅在连接状态变化时改可见性，避免重建页面。 */
+    private fun showPanel(controlVisible: Boolean) {
+        connectPanel.visibility = if (controlVisible) View.GONE else View.VISIBLE
+        controlPanel.visibility = if (controlVisible) View.VISIBLE else View.GONE
+    }
+
+    private fun rebuildDeviceRows() {
+        deviceContainer.removeAllViews()
+
+        // Wifi 分组标题
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(18), 0)
+        }
+        header.addView(IconView(this, IconType.WIFI, Palette.textSecondary, 28, 19))
+        header.addView(TextView(this).apply {
+            text = "Wifi"
+            textSize = 14f
+            setTextColor(Palette.textSecondary)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = dp(18) })
+        deviceContainer.addView(header, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+        deviceContainer.addView(divider())
+
+        for (device in devices) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(18), 0, dp(18), 0)
+                background = rectRipple(0x22FFFFFF)
+                isClickable = true
+                setOnClickListener {
+                    connect(device.addr, device.port, device.pairingRequired, device.name)
+                }
+            }
+            row.addView(IconView(this, IconType.MONITOR, Palette.accent, 28, 20))
+            row.addView(TextView(this).apply {
+                text = "${device.name} - WiFi"
+                textSize = 16f
+                setTextColor(Palette.textPrimary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(18) })
+            deviceContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+            deviceContainer.addView(divider())
+        }
+    }
+
+    private fun scanDevices() {
+        if (scanning) return
+        scanning = true
+        runOnUiThread { connectStatus.text = "正在扫描局域网内的电脑…" }
+        appendLog("开始扫描局域网…")
+        lifecycleScope.launch {
+            try {
+                val result = DiscoveryClient(this@MainActivity).discover()
+                devices.clear()
+                devices.addAll(result.sortedBy { it.name })
+                runOnUiThread {
+                    rebuildDeviceRows()
+                    connectStatus.text = if (result.isEmpty()) {
+                        "未发现电脑，点击右上角 + 手动输入地址"
+                    } else {
+                        "发现 ${result.size} 台电脑"
+                    }
+                }
+                appendLog(if (result.isEmpty()) "未发现电脑，可手动输入地址" else "发现 ${result.size} 台电脑")
+            } catch (e: Exception) {
+                runOnUiThread { connectStatus.text = "扫描失败: ${e.message}" }
+                appendLog("扫描失败: ${e.message}")
+            } finally {
+                scanning = false
+            }
+        }
+    }
+
+    private fun connect(addr: String, port: Int, needsPairing: Boolean, displayName: String) {
+        pendingDeviceName = displayName
+        val code = if (store.isPaired(addr, port) || !needsPairing) null else ""
+        client.connect(addr, port, code)
+    }
+
+    private fun showPairingDialog() {
+        if (isFinishing || isDestroyed) return
+        // 单实例：重连或重复提示时不再叠出第二个配对弹窗。
+        if (pairingDialog?.isShowing == true) return
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.pairing_hint)
+            setHintTextColor(Palette.textDim)
+            gravity = Gravity.CENTER
+            textSize = 22f
+            setTextColor(Palette.textPrimary)
+        }
+        val pad = dp(20)
+        val box = LinearLayout(this).apply {
+            setPadding(pad, dp(8), pad, 0)
+            addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.pairing_title)
+            .setMessage("请输入电脑端显示的 6 位配对码")
+            .setView(box)
+            .setCancelable(false)
+            .setPositiveButton(R.string.confirm, null)
+            .setNegativeButton("取消") { _, _ ->
+                dismissPairingDialog()
+                client.disconnect()
+            }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = input.text.toString().trim()
+                if (code.length != 6) {
+                    Toast.makeText(this, "配对码需为 6 位", Toast.LENGTH_SHORT).show()
+                } else {
+                    dismissPairingDialog()
+                    client.submitPairingCode(code)
+                }
+            }
+        }
+        dialog.setOnDismissListener {
+            if (pairingDialog === dialog) pairingDialog = null
+        }
+        pairingDialog = dialog
+        dialog.show()
+    }
+
+    private fun dismissPairingDialog() {
+        val d = pairingDialog
+        pairingDialog = null
+        try {
+            if (d?.isShowing == true) d.dismiss()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showManualDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            hint = "例如 192.168.1.10:8765"
+            setHintTextColor(Palette.textDim)
+            setText("192.168.1.10:8765")
+            setTextColor(Palette.textPrimary)
+        }
+        val pad = dp(20)
+        val box = LinearLayout(this).apply {
+            setPadding(pad, dp(8), pad, 0)
+            addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.manual_hint)
+            .setView(box)
+            .setPositiveButton(R.string.connect) { _, _ ->
+                val parts = input.text.toString().trim().split(":")
+                if (parts.size == 2) {
+                    val port = parts[1].toIntOrNull() ?: 8765
+                    connect(parts[0], port, needsPairing = true, displayName = parts[0])
+                } else {
+                    Toast.makeText(this, "格式应为 IP:端口", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        val pad = dp(20)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(8), pad, 0)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val label = TextView(this).apply {
+            text = "指针灵敏度"
+            textSize = 15f
+            setTextColor(Palette.textPrimary)
+        }
+        val value = TextView(this).apply {
+            text = getString(R.string.sensitivity_value, settings.sensitivity)
+            textSize = 15f
+            setTextColor(Palette.accent)
+        }
+        row.addView(label, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(value)
+        box.addView(row)
+
+        val seekBar = SeekBar(this).apply {
+            max = 175 // 25..200 对应 0.25x..2.0x
+            progress = settings.sensitivityPercent - 25
+            progressTintList = ColorStateList.valueOf(Palette.accent)
+            thumbTintList = ColorStateList.valueOf(Palette.accent)
+        }
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                settings.sensitivityPercent = progress + 25
+                touchpad.sensitivity = settings.sensitivity
+                value.text = getString(R.string.sensitivity_value, settings.sensitivity)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        box.addView(seekBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val hint = TextView(this).apply {
+            text = "右侧滑动区：上滑或点 ▲ 切下一个视频，下滑或点 ▼ 切上一个视频；" +
+                "拖动中间分隔条可调节宽度（最大半屏），宽度会自动保存。"
+            textSize = 13f
+            setTextColor(Palette.textSecondary)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        box.addView(hint)
+
+        AlertDialog.Builder(this)
+            .setTitle("触控板设置")
+            .setView(box)
+            .setPositiveButton("完成", null)
+            .show()
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun appendLog(message: String) {
+        Log.d("PalmPad", message)
+    }
+
+    override fun onDestroy() {
+        dismissPairingDialog()
+        client.disconnect()
+        super.onDestroy()
+    }
+}

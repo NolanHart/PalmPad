@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PalmPad</string>
+    <string name="discovering">正在扫描局域网内的电脑…</string>
+    <string name="no_devices">未发现电脑，可手动输入地址</string>
+    <string name="manual_hint">手动连接 (IP:端口)</string>
+    <string name="connect">连接</string>
+    <string name="pairing_title">输入配对码</string>
+    <string name="pairing_hint">电脑端显示的 6 位数字</string>
+    <string name="confirm">确定</string>
+    <string name="status_idle">未连接</string>
+    <string name="status_connecting">连接中…</string>
+    <string name="status_online">已连接</string>
+    <string name="sensitivity_value">%.2fx</string>
+</resources>
