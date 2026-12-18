@@ -26,6 +26,10 @@ public sealed class MessageRouter
                 _injector.Move(Scale(move.Dx, session.Sensitivity), Scale(move.Dy, session.Sensitivity));
                 break;
 
+            case MoveToMsg moveTo:
+                _injector.MoveTo(moveTo.X, moveTo.Y);
+                break;
+
             case ClickMsg click:
                 _injector.Click(click.Button, click.Action);
                 break;

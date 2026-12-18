@@ -124,6 +124,7 @@ using (var client = new ClientWebSocket())
     await Send(client, "{\"type\":\"volume\",\"action\":\"up\"}", cts.Token);
     await Send(client, "{\"type\":\"volume\",\"action\":\"down\"}", cts.Token);
     await Send(client, "{\"type\":\"volume\",\"action\":\"mute\"}", cts.Token);
+    await Send(client, "{\"type\":\"move_to\",\"x\":0.82,\"y\":0.5}", cts.Token);
     await Task.Delay(150);
     var move = recorder.Moves.LastOrDefault();
     Check(move == (10, -6), $"move 经灵敏度注入 -> (10,-6)，实际 {move}");
@@ -137,6 +138,9 @@ using (var client = new ClientWebSocket())
         $"text 透传中文/空格/数字，实际 {recorder.Texts.LastOrDefault()}");
     Check(recorder.Volumes.SequenceEqual(new[] { "up", "down", "mute" }),
         $"volume 路由 -> up/down/mute，实际 {string.Join(",", recorder.Volumes)}");
+    var moveTo = recorder.MovesTo.LastOrDefault();
+    Check(recorder.MovesTo.Count == 1 && Math.Abs(moveTo.Item1 - 0.82) < 1e-9 && Math.Abs(moveTo.Item2 - 0.5) < 1e-9,
+        $"move_to 路由 -> (0.82, 0.5)，实际 {moveTo}");
 }
 
 await Task.Delay(150);
@@ -166,7 +170,9 @@ sealed class RecordingInjector : IInputInjector
     public readonly List<(string, string)> Keys = new();
     public readonly List<string> Texts = new();
     public readonly List<string> Volumes = new();
+    public readonly List<(double, double)> MovesTo = new();
     public void Move(int dx, int dy) { lock (Moves) Moves.Add((dx, dy)); }
+    public void MoveTo(double x, double y) { lock (MovesTo) MovesTo.Add((x, y)); }
     public void Click(string button, string action) { lock (Clicks) Clicks.Add((button, action)); }
     public void Scroll(int lines) { lock (Scrolls) Scrolls.Add(lines); }
     public void Key(string code, string action) { lock (Keys) Keys.Add((code, action)); }

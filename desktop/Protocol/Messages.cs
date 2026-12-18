@@ -51,6 +51,14 @@ public sealed record MoveMsg : IMessage
     [JsonPropertyName("dy")] public int Dy { get; init; }
 }
 
+/// <summary>将鼠标移动到主屏幕归一化坐标（x/y ∈ [0,1]），用于评论/作者主页自动聚焦。</summary>
+public sealed record MoveToMsg : IMessage
+{
+    [JsonPropertyName("type")] public string Type => "move_to";
+    [JsonPropertyName("x")] public double X { get; init; }
+    [JsonPropertyName("y")] public double Y { get; init; }
+}
+
 public sealed record ClickMsg : IMessage
 {
     [JsonPropertyName("type")] public string Type => "click";
@@ -143,6 +151,7 @@ public static class Proto
                 "hello" => root.Deserialize<HelloMsg>(Options),
                 "pair" => root.Deserialize<PairMsg>(Options),
                 "move" => root.Deserialize<MoveMsg>(Options),
+                "move_to" => root.Deserialize<MoveToMsg>(Options),
                 "click" => root.Deserialize<ClickMsg>(Options),
                 "scroll" => root.Deserialize<ScrollMsg>(Options),
                 "volume" => root.Deserialize<VolumeMsg>(Options),

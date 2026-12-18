@@ -44,6 +44,7 @@ import com.palmpad.app.net.InputClient
 import com.palmpad.app.pairing.PairingStore
 import com.palmpad.app.protocol.Click
 import com.palmpad.app.protocol.KeyMsg
+import com.palmpad.app.protocol.MoveTo
 import com.palmpad.app.protocol.Scroll
 import com.palmpad.app.protocol.TextMsg
 import com.palmpad.app.protocol.Volume
@@ -137,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private var douyinTouchpadUnlocked = false
     private var douyinLiked = false
     private var douyinRecommended = false
+    private var douyinCommentsOpen = false
     private var douyinFastForwardJob: Job? = null
 
     private var pendingDeviceName = "已连接电脑"
@@ -645,17 +647,37 @@ class MainActivity : AppCompatActivity() {
         if (douyinRecommended) Haptics.recommend(this) else Haptics.unrecommend(this)
     }
 
-    /** 双指滑动网页动作：←评论(X) / →分享(V) / ↑不感兴趣(R) / ↓进入作者主页(F)。 */
+    /**
+     * 双指滑动网页动作：
+     * ← 评论（开关，打开后鼠标移到右侧评论区，单指上下滑滚动评论；关闭后移回视频区）
+     * → 分享（仅发送快捷键 V）
+     * ↓ 作者主页（打开后鼠标移到主页内容区，单指上下滑浏览作者作品）
+     */
     private fun handleDouyinTwoFingerSwipe(direction: String) {
         if (client.state != ConnState.ONLINE) return
-        val code = when (direction) {
-            "left" -> "X"
-            "right" -> "V"
-            "up" -> "R"
-            "down" -> "F"
-            else -> null
-        } ?: return
-        client.send(KeyMsg(code, "tap"))
+        when (direction) {
+            "left" -> handleDouyinCommentsToggle()
+            "right" -> {
+                client.send(KeyMsg("V", "tap"))
+                Haptics.tick(this)
+            }
+            "down" -> handleDouyinOpenAuthorPage()
+        }
+    }
+
+    private fun handleDouyinCommentsToggle() {
+        client.send(KeyMsg("X", "tap"))
+        douyinCommentsOpen = !douyinCommentsOpen
+        // 评论区位于页面右侧；把鼠标移进去后，单指上下滑发出的滚轮会在评论区滚动。
+        client.send(MoveTo(if (douyinCommentsOpen) 0.82 else 0.50, 0.50))
+        Haptics.tick(this)
+    }
+
+    private fun handleDouyinOpenAuthorPage() {
+        client.send(KeyMsg("F", "tap"))
+        douyinCommentsOpen = false
+        // 作者主页打开后，把鼠标移到左侧主内容区，单指上下滑即可滚动浏览作品。
+        client.send(MoveTo(0.40, 0.50))
         Haptics.tick(this)
     }
 
@@ -671,6 +693,7 @@ class MainActivity : AppCompatActivity() {
         handleDouyinFastForwardStop()
         douyinLiked = false
         douyinRecommended = false
+        douyinCommentsOpen = false
         if (::douyinSwipe.isInitialized) setDouyinTouchpadUnlocked(false)
     }
 

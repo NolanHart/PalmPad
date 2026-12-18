@@ -52,6 +52,12 @@ data class Move(val dx: Int, val dy: Int) : Message {
     override fun toJson() = "{\"type\":\"move\",\"dx\":$dx,\"dy\":$dy}"
 }
 
+/** 将鼠标移动到主屏幕的归一化坐标（x/y ∈ [0,1]）；用于打开评论区/作者主页后自动聚焦。 */
+data class MoveTo(val x: Double, val y: Double) : Message {
+    override val type = "move_to"
+    override fun toJson() = "{\"type\":\"move_to\",\"x\":$x,\"y\":$y}"
+}
+
 data class Click(val button: String = "left", val action: String = "tap") : Message {
     override val type = "click"
     override fun toJson() = JSONObject().put("type", type).put("button", button).put("action", action).toString()

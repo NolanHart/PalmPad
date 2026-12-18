@@ -98,6 +98,18 @@ internal sealed class MainForm : Form
         _autoStartBox.CheckedChanged += AutoStartBox_CheckedChanged;
         Controls.Add(_autoStartBox);
 
+        // 右下角版本号（读取程序集版本，当前为 csproj 中的 Version）
+        var versionLabel = new Label
+        {
+            Text = "v" + (typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"),
+            Location = new Point(336, 460),
+            Size = new Size(108, 24),
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = Color.DimGray,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+        };
+        Controls.Add(versionLabel);
+
         RefreshDevices();
         Load += MainForm_Load;
         FormClosing += MainForm_FormClosing;
