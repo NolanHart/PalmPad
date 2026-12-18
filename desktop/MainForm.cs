@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using PalmPad.Desktop.Discovery;
@@ -21,6 +22,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _logBox;
     private readonly CheckBox _autoStartBox;
     private readonly bool _startMinimized;
+    private readonly EventWaitHandle? _wakeEvent;
 
     private NotifyIcon? _trayIcon;
     private Icon? _appIcon;
@@ -31,10 +33,11 @@ internal sealed class MainForm : Form
     private WsServer? _ws;
     private BluetoothServer? _bluetooth;
 
-    public MainForm(bool startMinimized = false)
+    public MainForm(bool startMinimized = false, EventWaitHandle? wakeEvent = null)
     {
         _startMinimized = startMinimized;
-        Text = "PalmPad 服务端";
+        _wakeEvent = wakeEvent;
+        Text = "PalmPad";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -121,13 +124,51 @@ internal sealed class MainForm : Form
         _discovery = new DiscoveryServer(_pairing, log);
         _ws = new WsServer(_pairing, router, log);
         _bluetooth = new BluetoothServer(_pairing, router, log);
-        _discovery.Start();
-        _ws.Start();
+        TryStartService("局域网发现服务", () => _discovery.Start());
+        TryStartService("Wi-Fi 控制服务", () => _ws.Start());
         _bluetooth.Start();
+
+        // 再次启动 exe 时由第二个实例发事件唤醒本窗口（托盘隐藏时也能弹出）
+        if (_wakeEvent is not null)
+        {
+            _ = Task.Run(() =>
+            {
+                while (!IsDisposed)
+                {
+                    try
+                    {
+                        if (!_wakeEvent.WaitOne(500)) continue;
+                        if (IsDisposed) break;
+                        BeginInvoke(new Action(RestoreFromTray));
+                    }
+                    catch (ObjectDisposedException) { break; }
+                    catch (InvalidOperationException) { break; }
+                    catch (Exception) { break; }
+                }
+            });
+        }
 
         if (_startMinimized)
         {
             BeginInvoke(new Action(HideToTray));
+        }
+    }
+
+    private void TryStartService(string name, Action start)
+    {
+        try
+        {
+            start();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"{name}启动失败: {ex.Message}");
+            BeginInvoke(new Action(() => MessageBox.Show(
+                this,
+                $"{name}启动失败：{ex.Message}\n请检查端口是否被其他程序占用。",
+                "PalmPad",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning)));
         }
     }
 
@@ -151,7 +192,7 @@ internal sealed class MainForm : Form
         _trayIcon = new NotifyIcon
         {
             Icon = _appIcon ?? SystemIcons.Application,
-            Text = "PalmPad 局域网遥控",
+            Text = "PalmPad",
             Visible = true,
         };
         var menu = new ContextMenuStrip();
