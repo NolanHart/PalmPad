@@ -338,6 +338,20 @@ PalmPad/
 
 > 详细进度、文件地图、构建与排查记录见 [docs/06-交接文档.md](docs/06-交接文档.md)。
 
+## 欢迎贡献代码
+
+欢迎任何人参与改进 PalmPad！仓库允许所有人 Fork，`main` 分支已开启保护，所有外部提交需经审核后合并：
+
+1. **Fork 本仓库**，并在自己的分支上修改；
+2. 完成后向 `NolanHart/PalmPad` 的 `main` 分支**提交 Pull Request**；
+3. 维护者在 PR 中**审核代码**（可要求修改），**批准后由维护者合并**；
+4. **未通过审核的提交无法合入 `main`**。
+
+贡献建议：
+- 提交前尽量在本地跑通构建与检查：桌面端 `dotnet build`、`cd tests/PalmPad.E2E && dotnet run`（需先停桌面服务），Android `cd android && .\gradlew assembleDebug`；
+- 一个 PR 尽量只做一件事，说明改动目的、影响范围与验证方式；涉及协议变更时请同步更新 `docs/03-通信协议.md`；
+- 请勿在代码、日志或提交中提交个人密钥、keystore、配对文件等敏感信息。
+
 ## 许可证
 
 本项目基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 NolanHart。
