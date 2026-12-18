@@ -19,7 +19,7 @@ enum class IconType {
 class IconView(
     context: Context,
     private val type: IconType,
-    private val color: Int = Palette.textPrimary,
+    color: Int = Palette.textPrimary,
     sizeDp: Int = 44,
     private val iconDp: Int = 22,
 ) : View(context) {
@@ -29,23 +29,31 @@ class IconView(
     private val strokeWidth = 1.7f * density
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = this@IconView.color
+        this.color = color
         style = Paint.Style.STROKE
         strokeWidth = this@IconView.strokeWidth
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = this@IconView.color
+        this.color = color
         style = Paint.Style.FILL
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = this@IconView.color
+        this.color = color
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
     private val path = Path()
     private val rect = RectF()
+
+    /** 动态切换图标颜色（例如工具栏激活态高亮）。 */
+    fun setIconColor(newColor: Int) {
+        strokePaint.color = newColor
+        fillPaint.color = newColor
+        textPaint.color = newColor
+        invalidate()
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(

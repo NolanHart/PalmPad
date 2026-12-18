@@ -115,6 +115,11 @@ using (var client = new ClientWebSocket())
     await Send(client, "{\"type\":\"click\",\"button\":\"left\",\"action\":\"tap\"}", cts.Token);
     await Send(client, "{\"type\":\"scroll\",\"lines\":1}", cts.Token);
     await Send(client, "{\"type\":\"click\",\"button\":\"right\",\"action\":\"tap\"}", cts.Token);
+    // 阶段 3 键盘：组合键按 down/tap/up 逐条路由，text 原样透传。
+    await Send(client, "{\"type\":\"key\",\"code\":\"CTRL\",\"action\":\"down\"}", cts.Token);
+    await Send(client, "{\"type\":\"key\",\"code\":\"C\",\"action\":\"tap\"}", cts.Token);
+    await Send(client, "{\"type\":\"key\",\"code\":\"CTRL\",\"action\":\"up\"}", cts.Token);
+    await Send(client, "{\"type\":\"text\",\"text\":\"你好 PalmPad 123\"}", cts.Token);
     await Task.Delay(150);
     var move = recorder.Moves.LastOrDefault();
     Check(move == (10, -6), $"move 经灵敏度注入 -> (10,-6)，实际 {move}");
@@ -122,6 +127,10 @@ using (var client = new ClientWebSocket())
     Check(click == ("left", "tap"), $"click 透传 -> (left,tap)，实际 {click}");
     Check(recorder.Scrolls.LastOrDefault() == 1, $"scroll 透传 -> lines=1，实际 {recorder.Scrolls.LastOrDefault()}");
     Check(recorder.Clicks.LastOrDefault() == ("right", "tap"), $"右键 click 透传 -> (right,tap)，实际 {recorder.Clicks.LastOrDefault()}");
+    Check(recorder.Keys.SequenceEqual(new[] { ("CTRL", "down"), ("C", "tap"), ("CTRL", "up") }),
+        $"组合键路由 -> CTRL down/C tap/CTRL up，实际 {string.Join(",", recorder.Keys)}");
+    Check(recorder.Texts.LastOrDefault() == "你好 PalmPad 123",
+        $"text 透传中文/空格/数字，实际 {recorder.Texts.LastOrDefault()}");
 }
 
 await Task.Delay(150);
@@ -148,7 +157,11 @@ sealed class RecordingInjector : IInputInjector
     public readonly List<(int, int)> Moves = new();
     public readonly List<(string, string)> Clicks = new();
     public readonly List<int> Scrolls = new();
+    public readonly List<(string, string)> Keys = new();
+    public readonly List<string> Texts = new();
     public void Move(int dx, int dy) { lock (Moves) Moves.Add((dx, dy)); }
     public void Click(string button, string action) { lock (Clicks) Clicks.Add((button, action)); }
     public void Scroll(int lines) { lock (Scrolls) Scrolls.Add(lines); }
+    public void Key(string code, string action) { lock (Keys) Keys.Add((code, action)); }
+    public void Text(string text) { lock (Texts) Texts.Add(text); }
 }

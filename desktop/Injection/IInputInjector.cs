@@ -21,6 +21,6 @@ public interface IInputInjector
     /// <summary>系统音量：up/down/mute。</summary>
     void Volume(string action) { }
 
-    /// <summary>逐字符 Unicode 文本注入。</summary>
+    /// <summary>逐字符 Unicode 文本注入（阶段 3 已实现）。</summary>
     void Text(string text) { }
 }

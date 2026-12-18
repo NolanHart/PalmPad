@@ -1,15 +1,20 @@
 package com.palmpad.app
 
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,7 +30,9 @@ import com.palmpad.app.net.ConnState
 import com.palmpad.app.net.InputClient
 import com.palmpad.app.pairing.PairingStore
 import com.palmpad.app.protocol.Click
+import com.palmpad.app.protocol.KeyMsg
 import com.palmpad.app.protocol.Scroll
+import com.palmpad.app.protocol.TextMsg
 import com.palmpad.app.settings.Settings
 import com.palmpad.app.touchpad.SwipeStripView
 import com.palmpad.app.touchpad.TouchpadView
@@ -35,6 +42,7 @@ import com.palmpad.app.ui.Palette
 import com.palmpad.app.ui.ResizeHandleView
 import com.palmpad.app.ui.dp
 import com.palmpad.app.ui.rectRipple
+import com.palmpad.app.ui.roundedBg
 import com.palmpad.app.ui.roundedRipple
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -65,6 +73,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resizeHandle: ResizeHandleView
     private lateinit var contentRow: LinearLayout
     private lateinit var mouseButtonRow: LinearLayout
+
+    // 键盘面板（阶段 3）
+    private lateinit var keyboardPanel: LinearLayout
+    private lateinit var keyInput: EditText
+    private lateinit var keyboardTool: IconView
+    private var sentText = ""
+    private var suppressTextWatcher = false
 
     private var pendingDeviceName = "已连接电脑"
     private var stripWidthPx = 0
@@ -117,10 +132,11 @@ class MainActivity : AppCompatActivity() {
         controlPanel.visibility = View.GONE
         setContentView(root)
 
-        // 适配全面屏：内容避开状态栏/导航栏，背景仍铺满。
+        // 适配全面屏与软键盘：内容避开状态栏/导航栏/输入法，背景仍铺满。
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(0, bars.top, 0, bars.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(0, bars.top, 0, maxOf(bars.bottom, ime.bottom))
             insets
         }
     }
@@ -299,6 +315,11 @@ class MainActivity : AppCompatActivity() {
         controlPanel.addView(contentRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        // 键盘面板（默认隐藏，点工具栏键盘图标展开）
+        buildKeyboardPanel()
+        controlPanel.addView(keyboardPanel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
         // 鼠标三键：左键（宽）/ 中键（窄）/ 右键（宽）
         mouseButtonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -322,8 +343,8 @@ class MainActivity : AppCompatActivity() {
         addToolItem(toolbar, IconType.GLOBE, Palette.textSecondary, "浏览器") {
             toast("浏览器远程控制将在后续版本提供")
         }
-        addToolItem(toolbar, IconType.KEYBOARD, Palette.textSecondary, "键盘") {
-            toast("键盘输入将在阶段 3 提供")
+        keyboardTool = addToolItem(toolbar, IconType.KEYBOARD, Palette.textSecondary, "键盘") {
+            toggleKeyboardPanel()
         }
         val ctrl = TextView(this).apply {
             text = "Ctrl"
@@ -334,7 +355,10 @@ class MainActivity : AppCompatActivity() {
             background = rectRipple(0x22FFFFFF)
             isClickable = true
             contentDescription = "组合键"
-            setOnClickListener { toast("组合键将在阶段 3 提供") }
+            setOnClickListener {
+                if (keyboardPanel.visibility != View.VISIBLE) toggleKeyboardPanel()
+                toast("常用组合键在键盘面板中：复制/粘贴/剪切/撤销/全选/Alt+Tab")
+            }
         }
         toolbar.addView(ctrl, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
@@ -371,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         color: Int,
         desc: String,
         onClick: () -> Unit,
-    ) {
+    ): IconView {
         val view = IconView(this, type, color, 44, 22).apply {
             contentDescription = desc
             background = rectRipple(0x22FFFFFF)
@@ -379,6 +403,188 @@ class MainActivity : AppCompatActivity() {
         }
         toolbar.addView(view, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        return view
+    }
+
+    // ---------- 键盘面板（阶段 3） ----------
+
+    private fun buildKeyboardPanel() {
+        keyboardPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bar)
+            setPadding(dp(8), dp(8), dp(8), dp(6))
+            visibility = View.GONE
+        }
+
+        keyInput = EditText(this).apply {
+            hint = "输入文字，实时同步到电脑"
+            setHintTextColor(Palette.textDim)
+            setTextColor(Palette.textPrimary)
+            textSize = 16f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 3
+            minLines = 1
+            background = roundedBg(Palette.surface, dp(6).toFloat())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (s == null || suppressTextWatcher) return
+                    // 中文输入法组词期间只同步已落定的前缀，避免把拼音/候选字重复发给电脑。
+                    val cStart = BaseInputConnection.getComposingSpanStart(s)
+                    val cEnd = BaseInputConnection.getComposingSpanEnd(s)
+                    val committed = if (cStart >= 0 && cEnd > cStart) s.substring(0, cStart) else s.toString()
+                    syncTextToPc(committed)
+                }
+            })
+        }
+        keyboardPanel.addView(keyInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // 特殊键：Esc / Tab / 方向键 / 回车 / 退格
+        val keyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val specialKeys = listOf(
+            "Esc" to "ESC",
+            "Tab" to "TAB",
+            "←" to "ARROW_LEFT",
+            "↑" to "ARROW_UP",
+            "↓" to "ARROW_DOWN",
+            "→" to "ARROW_RIGHT",
+            "回车" to "ENTER",
+            "退格" to "BACKSPACE",
+        )
+        for ((label, code) in specialKeys) {
+            addPanelButton(keyRow, label, 1f, 11.5f) { sendKey(code, "tap") }
+        }
+        keyboardPanel.addView(keyRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)))
+
+        // 常用组合键：Ctrl 组合 + Alt+Tab
+        val comboRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        val ctrlCombos = listOf(
+            "复制" to "C",
+            "粘贴" to "V",
+            "剪切" to "X",
+            "撤销" to "Z",
+            "全选" to "A",
+        )
+        for ((label, letter) in ctrlCombos) {
+            addPanelButton(comboRow, label, 1f, 12f) { sendCtrlCombo(letter) }
+        }
+        addPanelButton(comboRow, "Alt+Tab", 1.35f, 11.5f) {
+            sendKey("ALT", "down")
+            sendKey("TAB", "tap")
+            sendKey("ALT", "up")
+        }
+        keyboardPanel.addView(comboRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)))
+    }
+
+    private fun addPanelButton(
+        row: LinearLayout,
+        label: String,
+        weight: Float,
+        textSizeSp: Float,
+        onClick: () -> Unit,
+    ) {
+        val tv = TextView(this).apply {
+            text = label
+            textSize = textSizeSp
+            setTextColor(Palette.textSecondary)
+            gravity = Gravity.CENTER
+            background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(4).toFloat())
+            isClickable = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setOnClickListener { onClick() }
+        }
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        }
+        row.addView(tv, lp)
+    }
+
+    private fun toggleKeyboardPanel() {
+        val show = keyboardPanel.visibility != View.VISIBLE
+        setKeyboardPanelVisible(show)
+        if (show) {
+            keyInput.requestFocus()
+            showSoftKeyboard()
+        } else {
+            hideSoftKeyboard()
+        }
+    }
+
+    private fun setKeyboardPanelVisible(visible: Boolean) {
+        keyboardPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        if (::keyboardTool.isInitialized) {
+            keyboardTool.setIconColor(if (visible) Palette.accent else Palette.textSecondary)
+        }
+    }
+
+    /** 离开在线状态时清空键盘面板，避免残留文本与电脑端焦点不一致。 */
+    private fun resetKeyboard() {
+        if (!::keyInput.isInitialized) return
+        suppressTextWatcher = true
+        keyInput.setText("")
+        suppressTextWatcher = false
+        sentText = ""
+        setKeyboardPanelVisible(false)
+        hideSoftKeyboard()
+    }
+
+    private fun showSoftKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.showSoftInput(keyInput, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideSoftKeyboard() {
+        if (!::keyInput.isInitialized) return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(keyInput.windowToken, 0)
+        keyInput.clearFocus()
+    }
+
+    private fun sendKey(code: String, action: String) {
+        if (client.state == ConnState.ONLINE) client.send(KeyMsg(code, action))
+    }
+
+    private fun sendCtrlCombo(letter: String) {
+        if (client.state != ConnState.ONLINE) return
+        client.send(KeyMsg("CTRL", "down"))
+        client.send(KeyMsg(letter, "tap"))
+        client.send(KeyMsg("CTRL", "up"))
+    }
+
+    /** 把输入框里已落定的文本差量同步到电脑：新增发 text，删除发退格。 */
+    private fun syncTextToPc(target: String) {
+        if (target == sentText) return
+        if (client.state != ConnState.ONLINE) {
+            sentText = target
+            return
+        }
+        when {
+            target.startsWith(sentText) -> {
+                val appended = target.substring(sentText.length)
+                if (appended.isNotEmpty()) client.send(TextMsg(appended))
+            }
+            sentText.startsWith(target) -> {
+                repeat(sentText.length - target.length) { client.send(KeyMsg("BACKSPACE", "tap")) }
+            }
+            else -> {
+                repeat(sentText.length) { client.send(KeyMsg("BACKSPACE", "tap")) }
+                if (target.isNotEmpty()) client.send(TextMsg(target))
+            }
+        }
+        sentText = target
     }
 
     private fun divider(): View = View(this).apply {
@@ -400,6 +606,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncState(state: ConnState) {
         runOnUiThread {
+            if (state != ConnState.ONLINE) resetKeyboard()
             when (state) {
                 ConnState.ONLINE -> {
                     dismissPairingDialog()
