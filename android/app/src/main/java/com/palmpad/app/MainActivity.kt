@@ -109,6 +109,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var douyinSwipe: SwipeView
     private lateinit var douyinTouchpad: TouchpadView
     private lateinit var modeLockTool: IconView
+    private lateinit var backTool: IconView
+    private var backArmed = false
+    private val backDisarmRunnable = Runnable {
+        backArmed = false
+        if (::backTool.isInitialized) backTool.setIconColor(Palette.textPrimary)
+    }
 
     // 键盘面板（阶段 3）
     private lateinit var keyboardPanel: LinearLayout
@@ -294,27 +300,38 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Palette.bg)
         }
 
-        // 顶部栏：返回、设备名、刷新
+        // 顶部栏：返回（需连点两次防误触）、设备名、延迟、锁
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Palette.bar)
             setPadding(dp(6), 0, dp(6), 0)
         }
-        val backBtn = IconView(this, IconType.BACK, Palette.textPrimary, 44, 22).apply {
-            contentDescription = "返回连接页"
+        backTool = IconView(this, IconType.BACK, Palette.textPrimary, 44, 22).apply {
+            contentDescription = "返回连接页（连点两次）"
             background = rectRipple(0x22FFFFFF)
             setOnClickListener {
                 if (isDouyinModeLocked()) {
                     warnDouyinModeLocked()
                     return@setOnClickListener
                 }
-                client.disconnect()
-                showPanel(false)
-                scanDevices()
+                if (backArmed) {
+                    removeCallbacks(backDisarmRunnable)
+                    backArmed = false
+                    setIconColor(Palette.textPrimary)
+                    client.disconnect()
+                    showPanel(false)
+                    scanDevices()
+                } else {
+                    backArmed = true
+                    setIconColor(Palette.accent)
+                    removeCallbacks(backDisarmRunnable)
+                    postDelayed(backDisarmRunnable, 2000L)
+                    toast("再按一次返回连接页")
+                }
             }
         }
-        topBar.addView(backBtn)
+        topBar.addView(backTool)
         topBar.addView(IconView(this, IconType.MONITOR, Palette.accent, 30, 19),
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -341,19 +358,6 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = dp(4)
         })
-        val refreshBtn = IconView(this, IconType.REFRESH, Palette.textPrimary, 44, 21).apply {
-            contentDescription = "重新扫描设备"
-            background = rectRipple(0x22FFFFFF)
-            setOnClickListener {
-                if (isDouyinModeLocked()) {
-                    warnDouyinModeLocked()
-                    return@setOnClickListener
-                }
-                client.disconnect()
-                showPanel(false)
-                scanDevices()
-            }
-        }
         modeLockTool = IconView(this, IconType.LOCK, Palette.accent, 44, 20).apply {
             contentDescription = "锁定/解锁"
             background = rectRipple(0x22FFFFFF)
@@ -369,7 +373,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         topBar.addView(modeLockTool)
-        topBar.addView(refreshBtn)
         controlPanel.addView(topBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
         controlPanel.addView(divider())
@@ -647,6 +650,14 @@ class MainActivity : AppCompatActivity() {
             val locked = if (currentMode == ControlMode.DOUYIN) douyinModeLocked else touchLocked
             modeLockTool.setIconColor(if (locked) Palette.accent else Palette.textSecondary)
         }
+    }
+
+    /** 复位返回按钮的“已按一次”状态（离开在线状态时调用）。 */
+    private fun resetBackArm() {
+        if (!::backTool.isInitialized) return
+        backTool.removeCallbacks(backDisarmRunnable)
+        backArmed = false
+        backTool.setIconColor(Palette.textPrimary)
     }
 
     /** 触控板模式防误触锁：锁定后触控板/右侧条/分隔条/鼠标键/键盘均不生效。 */
@@ -1004,6 +1015,7 @@ class MainActivity : AppCompatActivity() {
                 resetKeyboard()
                 resetDouyinState()
                 setTouchLocked(false)
+                resetBackArm()
                 applyMode(ControlMode.TOUCHPAD)
                 if (::latencyText.isInitialized) {
                     latencyText.text = "--"
