@@ -36,4 +36,10 @@ object Haptics {
 
     /** 重新上锁提醒：一记中等短震。 */
     fun lock(ctx: Context) = play(ctx, longArrayOf(0, 80))
+
+    /** 推荐给朋友成功：一记中等震动。 */
+    fun recommend(ctx: Context) = play(ctx, longArrayOf(0, 120))
+
+    /** 取消推荐成功：两记中短震。 */
+    fun unrecommend(ctx: Context) = play(ctx, longArrayOf(0, 80, 70, 80))
 }

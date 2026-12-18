@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var douyinModeLocked = true
     private var douyinTouchpadUnlocked = false
     private var douyinLiked = false
+    private var douyinRecommended = false
 
     private var pendingDeviceName = "已连接电脑"
     private var stripWidthPx = 0
@@ -483,6 +484,7 @@ class MainActivity : AppCompatActivity() {
             }
             onDoubleTap = { handleDouyinDoubleTap() }
             onSingleFingerLongPress = { handleDouyinCancelLike() }
+            onTwoFingerDoubleTap = { handleDouyinRecommendToggle() }
             onTwoFingerLongPress = {
                 if (client.state == ConnState.ONLINE) {
                     setDouyinTouchpadUnlocked(true)
@@ -530,6 +532,14 @@ class MainActivity : AppCompatActivity() {
         Haptics.longPulse(this)
     }
 
+    /** 双指双击：推荐给朋友/取消推荐 toggle（快捷键 P）；一记中震=推荐，两记中短震=取消。 */
+    private fun handleDouyinRecommendToggle() {
+        if (client.state != ConnState.ONLINE) return
+        client.send(KeyMsg("P", "tap"))
+        douyinRecommended = !douyinRecommended
+        if (douyinRecommended) Haptics.recommend(this) else Haptics.unrecommend(this)
+    }
+
     private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {
         if (!::douyinSwipe.isInitialized) return
         douyinTouchpadUnlocked = unlocked
@@ -540,6 +550,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetDouyinState() {
         douyinLiked = false
+        douyinRecommended = false
         if (::douyinSwipe.isInitialized) setDouyinTouchpadUnlocked(false)
     }
 

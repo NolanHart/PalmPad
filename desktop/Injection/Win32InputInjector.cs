@@ -63,6 +63,9 @@ public sealed class Win32InputInjector : IInputInjector
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
     private static readonly int InputSize = Marshal.SizeOf<INPUT>();
     private static readonly object Gate = new();
 
@@ -107,8 +110,10 @@ public sealed class Win32InputInjector : IInputInjector
             case "up":
                 Send(Keyboard(vk, extended, up: true));
                 break;
-            default: // tap
-                Send(Keyboard(vk, extended), Keyboard(vk, extended, up: true));
+            default: // tap：分开按下/抬起并留少许间隔，避免部分浏览器忽略零间隔按键
+                Send(Keyboard(vk, extended));
+                System.Threading.Thread.Sleep(20);
+                Send(Keyboard(vk, extended, up: true));
                 break;
         }
     }
@@ -144,7 +149,9 @@ public sealed class Win32InputInjector : IInputInjector
         if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
         if (up) flags |= KEYEVENTF_KEYUP;
         var input = new INPUT { type = INPUT_KEYBOARD };
-        input.u.ki = new KEYBDINPUT { wVk = vk, wScan = 0, dwFlags = flags };
+        // 补上扫描码：Chrome/Edge 的键盘事件 event.code 依赖扫描码，只填 wVk 时网页快捷键可能收不到。
+        ushort scan = (ushort)MapVirtualKey(vk, 0);
+        input.u.ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags };
         return input;
     }
 
