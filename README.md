@@ -62,8 +62,16 @@ PalmPad 是一个自研的局域网/蓝牙远程输入工具：手机采集触�
 
 ### 直接使用（推荐）
 
-1. **电脑端**：下载或使用已构建的 `PalmPad.exe`（单文件自包含）：
-   - 源码发布产物路径：`desktop/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/PalmPad.exe`
+1. **电脑端**：从 [GitHub Releases](https://github.com/NolanHart/PalmPad/releases/latest) 下载 Windows 版本（三种包**功能完全相同**，只是打包方式不同，按需任选其一）：
+
+   | 发布文件（v1.0.0） | 体积 | 需要 .NET 运行时 | 适合谁 |
+   |---|---|---|---|
+   | `PalmPad-v1.0.0-windows-x64-standalone-compressed.exe` | 约 75 MB | 否（自包含，已压缩） | **推荐大多数人**：体积与易用性均衡，下载后直接运行；首次启动会先解压，略慢几秒 |
+   | `PalmPad-v1.0.0-windows-x64-standalone.exe` | 约 179 MB | 否（自包含，未压缩） | 磁盘空间充足、希望**启动最快**的用户 |
+   | `PalmPad-v1.0.0-windows-x64-framework-dependent.exe` | 约 25 MB | 是：需已安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) | 开发者或电脑上已经装了 .NET 8 的用户，追求最小体积 |
+
+   > 不确定选哪个？选 **standalone-compressed**（约 75 MB）即可：不依赖 .NET 运行时，体积适中。
+
    - 双击运行，Windows 防火墙弹窗时请允许“专用/公用网络”访问（放行 UDP 8766 入站与 TCP 8765）。
 2. **手机端**：安装 APK：
    - 正式签名版：`android/app/build/outputs/apk/release/app-release.apk`（v1.0.0）
@@ -82,9 +90,18 @@ cd desktop
 dotnet build                 # 编译 Debug 版
 dotnet run --no-build        # 启动（也可以运行 bin\Debug\...\PalmPad.exe）
 
-# 发布自包含单文件 exe（无需目标机安装 .NET）
+# 发布自包含单文件 exe（未压缩，约 179 MB，启动最快，无需 .NET）
 dotnet publish -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None
+
+# 发布自包含压缩单文件 exe（约 75 MB，推荐，无需 .NET）
+dotnet publish -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None `
+  -p:EnableCompressionInSingleFile=true
+
+# 发布框架依赖单文件 exe（约 25 MB，目标机需安装 .NET 8 Desktop Runtime x64）
+dotnet publish -c Release -r win-x64 --self-contained false `
+  -p:PublishSingleFile=true -p:DebugType=None
 ```
 
 ### 从源码构建 Android 端
@@ -272,6 +289,9 @@ ColorOS（OPPO/realme/一加）默认会触发“识屏/智慧识屏”，请到
 
 **Q：电脑端窗口关掉后连不上了？**
 关闭按钮/最小化只是隐藏到系统托盘，服务仍在后台；请双击托盘中的 PalmPad 图标恢复窗口。要真正退出请用托盘右键「退出 PalmPad」。
+
+**Q：Windows 三个发布包怎么选？**
+它们功能完全一样，只是打包方式不同：`standalone-compressed.exe`（约 75 MB，推荐）不需要装 .NET，下载即用；`standalone.exe`（约 179 MB）未压缩、启动最快；`framework-dependent.exe`（约 25 MB）体积最小，但电脑必须先装 .NET 8 Desktop Runtime (x64)。拿不准就选压缩自包含版。
 
 **Q：再次双击 exe 没反应 / 端口被占用？**
 PalmPad 是单实例的：再次启动会把已有窗口（即使隐藏在托盘）唤到前台。若提示端口被占用，请检查是否被其他程序占用 TCP 8765 / UDP 8766。
