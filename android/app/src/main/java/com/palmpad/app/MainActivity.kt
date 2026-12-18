@@ -579,7 +579,7 @@ class MainActivity : AppCompatActivity() {
             onDoubleTap = { handleDouyinDoubleTap() }
             onSingleFingerLongPress = { handleDouyinFastForwardStart() }
             onSingleFingerLongPressEnd = { handleDouyinFastForwardStop() }
-            onSingleFingerRightSwipe = { handleDouyinCommentsToggle() }
+            onSingleFingerHorizontalSwipe = { _ -> handleDouyinCommentsToggle() }
             onTwoFingerDoubleTap = { handleDouyinRecommendToggle() }
             onTwoFingerSwipe = { direction -> handleDouyinTwoFingerSwipe(direction) }
             onTwoFingerLongPress = {
@@ -652,7 +652,7 @@ class MainActivity : AppCompatActivity() {
      * 双指滑动网页动作：
      * ← 分享（仅发送快捷键 V）
      * ↓ 作者主页（打开后鼠标移到主页内容区，单指上下滑浏览作者作品）
-     * 评论改为单指右滑（见 handleDouyinCommentsToggle / SwipeView.onSingleFingerRightSwipe）。
+     * 评论改为单指左/右滑（见 handleDouyinCommentsToggle / SwipeView.onSingleFingerHorizontalSwipe）。
      */
     private fun handleDouyinTwoFingerSwipe(direction: String) {
         if (client.state != ConnState.ONLINE) return

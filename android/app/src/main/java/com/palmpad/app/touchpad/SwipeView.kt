@@ -35,8 +35,8 @@ class SwipeView @JvmOverloads constructor(
     var onSingleFingerLongPress: (() -> Unit)? = null
     /** 单指长按触发后松手/取消（用于停止连续快进）。 */
     var onSingleFingerLongPressEnd: (() -> Unit)? = null
-    /** 单指从左向右滑动（打开/关闭评论区）；为避免系统返回手势，要求起滑点不在左侧边缘区域。 */
-    var onSingleFingerRightSwipe: (() -> Unit)? = null
+    /** 单指横向快滑（打开/关闭评论区）；right=true 右滑，false 左滑。起滑点需避开对应侧屏幕边缘防系统返回手势。 */
+    var onSingleFingerHorizontalSwipe: ((right: Boolean) -> Unit)? = null
     var onTwoFingerLongPress: (() -> Unit)? = null
     var onTwoFingerDoubleTap: (() -> Unit)? = null
     /** 双指滑动方向："left"（分享）/ "down"（作者主页）。 */
@@ -317,14 +317,16 @@ class SwipeView @JvmOverloads constructor(
 
                 if (maxPointers == 1) {
                     val edgeGuardPx = width * 0.10f
-                    if (elapsed < maxSwipeDurationMs &&
-                        dx > swipeThresholdPx &&
-                        abs(dx) > abs(dy) * 1.2f &&
-                        downX >= edgeGuardPx
-                    ) {
-                        // 单指右滑 → 评论（避开左侧 10% 区域，防止被系统返回手势拦截）
+                    val horizontalSwipe = elapsed < maxSwipeDurationMs &&
+                        abs(dx) > swipeThresholdPx &&
+                        abs(dx) > abs(dy) * 1.2f
+                    val right = dx > 0
+                    // 右滑需避开左侧边缘，左滑需避开右侧边缘，避免被系统返回手势拦截
+                    val startOutsideEdge = if (right) downX >= edgeGuardPx
+                        else downX <= width - edgeGuardPx
+                    if (horizontalSwipe && startOutsideEdge) {
                         flushSingleTap()
-                        onSingleFingerRightSwipe?.invoke()
+                        onSingleFingerHorizontalSwipe?.invoke(right)
                     } else if (elapsed < maxSwipeDurationMs &&
                         abs(dy) > swipeThresholdPx &&
                         abs(dy) > abs(dx) * 1.2f
@@ -438,7 +440,7 @@ class SwipeView @JvmOverloads constructor(
         canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
         canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 22f * density, hintPaint)
         canvas.drawText("单指长按 快进 · 双指双击 推荐/取消", cx, cy + 2f * density, hintPaint)
-        canvas.drawText("单指 → 评论 · 双指 ← 分享 · 双指 ↓ 作者主页", cx, cy + 26f * density, hintPaint)
+        canvas.drawText("单指左/右滑 评论 · 双指 ← 分享 · 双指 ↓ 作者主页", cx, cy + 26f * density, hintPaint)
         canvas.drawText("双指长按 解锁/重新上锁触控板", cx, cy + 50f * density, hintPaint)
     }
 }
