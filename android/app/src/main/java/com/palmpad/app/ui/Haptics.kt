@@ -42,4 +42,7 @@ object Haptics {
 
     /** 取消推荐成功：两记中短震。 */
     fun unrecommend(ctx: Context) = play(ctx, longArrayOf(0, 80, 70, 80))
+
+    /** 轻触一下：双指滑动网页动作（评论/分享/不感兴趣/作者主页）的反馈。 */
+    fun tick(ctx: Context) = play(ctx, longArrayOf(0, 18))
 }

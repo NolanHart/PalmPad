@@ -35,6 +35,8 @@ class SwipeView @JvmOverloads constructor(
     var onSingleFingerLongPress: (() -> Unit)? = null
     var onTwoFingerLongPress: (() -> Unit)? = null
     var onTwoFingerDoubleTap: (() -> Unit)? = null
+    /** 双指滑动方向："left"（评论）/ "right"（分享）/ "up"（不感兴趣）/ "down"（作者主页）。 */
+    var onTwoFingerSwipe: ((direction: String) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private val swipeThresholdPx = 60f * density
@@ -51,6 +53,8 @@ class SwipeView @JvmOverloads constructor(
     private val twoFingerDoubleTapIntervalMs = 350L
     private val twoFingerTapSlopPx = 12f * density
     private val twoFingerDoubleTapSlopPx = 40f * density
+    private val twoFingerSwipeThresholdPx = 55f * density
+    private val twoFingerSwipeMaxMs = 600L
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -82,6 +86,10 @@ class SwipeView @JvmOverloads constructor(
     private var twoFingerFirstTapX = 0f
     private var twoFingerFirstTapY = 0f
 
+    // 双指滑动（评论/分享/不感兴趣/作者主页）
+    private var twoFingerTracking = false
+    private var twoFingerSwipeFired = false
+
     // 单指长按取消点赞
     private var singleLongPressFired = false
     private var singleLongPressRunnable: Runnable? = null
@@ -93,7 +101,7 @@ class SwipeView @JvmOverloads constructor(
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(0x58, 0x58, 0x58)
         textAlign = Paint.Align.CENTER
-        textSize = 13f * density
+        textSize = 12f * density
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -195,6 +203,8 @@ class SwipeView @JvmOverloads constructor(
                 maxPointers = 1
                 twoFingerDown = false
                 twoFingerLongPressed = false
+                twoFingerTracking = false
+                twoFingerSwipeFired = false
                 singleLongPressFired = false
                 startSingleLongPress()
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -211,9 +221,12 @@ class SwipeView @JvmOverloads constructor(
                     twoFingerStartY = (event.getY(0) + event.getY(1)) / 2f
                     twoFingerMoved = false
                     twoFingerSecondDownTime = now
+                    twoFingerTracking = true
+                    twoFingerSwipeFired = false
                     scheduleTwoFingerLongPress()
                 } else if (event.pointerCount >= 3) {
                     twoFingerFirstTapPending = false
+                    twoFingerTracking = false
                     cancelTwoFingerLongPress()
                 }
                 return true
@@ -225,21 +238,42 @@ class SwipeView @JvmOverloads constructor(
                         cancelSingleLongPress()
                     }
                 }
-                if (twoFingerDown && event.pointerCount == 2) {
+                if (twoFingerTracking && event.pointerCount == 2) {
                     val avgX = (event.getX(0) + event.getX(1)) / 2f
                     val avgY = (event.getY(0) + event.getY(1)) / 2f
-                    val moved = hypot(avgX - twoFingerStartX, avgY - twoFingerStartY)
+                    val dx = avgX - twoFingerStartX
+                    val dy = avgY - twoFingerStartY
+                    val moved = hypot(dx, dy)
                     if (moved > twoFingerTapSlopPx) {
                         twoFingerMoved = true
                     }
-                    if (moved > unlockMoveSlopPx) {
+                    if (twoFingerDown && moved > unlockMoveSlopPx) {
                         cancelTwoFingerLongPress()
+                    }
+                    if (!twoFingerSwipeFired &&
+                        moved >= twoFingerSwipeThresholdPx &&
+                        now - twoFingerSecondDownTime <= twoFingerSwipeMaxMs
+                    ) {
+                        val adx = abs(dx)
+                        val ady = abs(dy)
+                        val direction = when {
+                            adx > ady * 1.2f -> if (dx < 0) "left" else "right"
+                            ady > adx * 1.2f -> if (dy < 0) "up" else "down"
+                            else -> null
+                        }
+                        if (direction != null) {
+                            twoFingerSwipeFired = true
+                            twoFingerFirstTapPending = false
+                            cancelTwoFingerLongPress()
+                            onTwoFingerSwipe?.invoke(direction)
+                        }
                     }
                 }
                 return true
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
+                twoFingerTracking = false
                 if (twoFingerDown) {
                     cancelTwoFingerLongPress()
                 }
@@ -249,6 +283,7 @@ class SwipeView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
                 tracking = false
+                twoFingerTracking = false
                 cancelSingleLongPress()
                 cancelTwoFingerLongPress()
                 val elapsed = now - downTime
@@ -325,6 +360,7 @@ class SwipeView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 tracking = false
+                twoFingerTracking = false
                 cancelSingleLongPress()
                 cancelTwoFingerLongPress()
                 singleLongPressFired = false
@@ -340,6 +376,7 @@ class SwipeView @JvmOverloads constructor(
         cancelSingleLongPress()
         cancelTwoFingerLongPress()
         twoFingerFirstTapPending = false
+        twoFingerTracking = false
         super.onDetachedFromWindow()
     }
 
@@ -373,8 +410,9 @@ class SwipeView @JvmOverloads constructor(
 
         canvas.drawText("上滑 下一个视频", cx, cy - spacing + arrowH + 32f * density, hintPaint)
         canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
-        canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 22f * density, hintPaint)
-        canvas.drawText("单指长按 取消点赞 · 双指双击 推荐/取消", cx, cy + 4f * density, hintPaint)
-        canvas.drawText("双指长按 解锁触控板", cx, cy + 30f * density, hintPaint)
+        canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 30f * density, hintPaint)
+        canvas.drawText("单指长按 取消点赞 · 双指双击 推荐/取消", cx, cy - 6f * density, hintPaint)
+        canvas.drawText("双指 ← 评论 · → 分享 · ↑ 不感兴趣 · ↓ 作者主页", cx, cy + 18f * density, hintPaint)
+        canvas.drawText("双指长按 解锁/重新上锁触控板", cx, cy + 42f * density, hintPaint)
     }
 }

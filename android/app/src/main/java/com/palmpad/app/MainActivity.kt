@@ -575,6 +575,7 @@ class MainActivity : AppCompatActivity() {
             onDoubleTap = { handleDouyinDoubleTap() }
             onSingleFingerLongPress = { handleDouyinCancelLike() }
             onTwoFingerDoubleTap = { handleDouyinRecommendToggle() }
+            onTwoFingerSwipe = { direction -> handleDouyinTwoFingerSwipe(direction) }
             onTwoFingerLongPress = {
                 if (client.state == ConnState.ONLINE) {
                     setDouyinTouchpadUnlocked(true)
@@ -628,6 +629,20 @@ class MainActivity : AppCompatActivity() {
         client.send(KeyMsg("P", "tap"))
         douyinRecommended = !douyinRecommended
         if (douyinRecommended) Haptics.recommend(this) else Haptics.unrecommend(this)
+    }
+
+    /** 双指滑动网页动作：←评论(X) / →分享(V) / ↑不感兴趣(R) / ↓进入作者主页(F)。 */
+    private fun handleDouyinTwoFingerSwipe(direction: String) {
+        if (client.state != ConnState.ONLINE) return
+        val code = when (direction) {
+            "left" -> "X"
+            "right" -> "V"
+            "up" -> "R"
+            "down" -> "F"
+            else -> null
+        } ?: return
+        client.send(KeyMsg(code, "tap"))
+        Haptics.tick(this)
     }
 
     private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {
