@@ -251,8 +251,12 @@ public sealed class Win32InputInjector : IInputInjector
     {
         lock (Gate)
         {
-            // 单会话注入，返回 0 表示被 UAC 安全桌面等拦截；阶段 1 静默处理。
-            SendInput((uint)inputs.Length, inputs, InputSize);
+            // 单会话注入，返回 0 表示被 UAC 安全桌面等拦截；记录一次错误便于排查
+            uint sent = SendInput((uint)inputs.Length, inputs, InputSize);
+            if (sent == 0)
+            {
+                Console.WriteLine($"[SendInput] 注入失败 Win32Error={Marshal.GetLastWin32Error()}");
+            }
         }
     }
 }
