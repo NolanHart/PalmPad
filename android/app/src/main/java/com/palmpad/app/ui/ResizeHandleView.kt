@@ -20,6 +20,14 @@ class ResizeHandleView @JvmOverloads constructor(
     var onDrag: ((deltaX: Float) -> Unit)? = null
     var onDragEnd: (() -> Unit)? = null
 
+    /** 防误触锁：锁定后不可拖动调宽。 */
+    var locked: Boolean = false
+        set(value) {
+            field = value
+            if (value) dragging = false
+            invalidate()
+        }
+
     private val density = resources.displayMetrics.density
     private var dragging = false
     private var lastRawX = 0f
@@ -38,6 +46,7 @@ class ResizeHandleView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (locked) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragging = true

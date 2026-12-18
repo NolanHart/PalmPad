@@ -32,6 +32,25 @@ class TouchpadView @JvmOverloads constructor(
     /** 输入意图回调，由宿主通过 InputClient 发送。 */
     var onInput: ((Message) -> Unit)? = null
 
+    /** 双指长按约 600ms（期间不明显移动）回调：用于抖音模式重新锁定内嵌触控板。 */
+    var onTwoFingerLongPress: (() -> Unit)? = null
+
+    /** 画面中央提示文字，宿主可按场景替换。 */
+    var hintText: String = "单指移动 · 轻触左键 · 长按右键 · 双指滚动"
+
+    /** 防误触锁：锁定后忽略所有触摸，并在画面上提示解锁方式。 */
+    var locked: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                cancelLongPressTimer()
+                cancelTwoFingerLongPress()
+                mode = Mode.IDLE
+                activePointerId = -1
+            }
+            invalidate()
+        }
+
     /** 指针灵敏度倍率（本地换算），范围 [0.25, 2.0]。 */
     var sensitivity: Float = 1f
         set(value) { field = value.coerceIn(0.25f, 2f); resetResidual() }
@@ -80,6 +99,33 @@ class TouchpadView @JvmOverloads constructor(
         handler.removeCallbacks(longPressRunnable)
     }
 
+    // 双指长按：用于抖音模式内嵌触控板的「重新锁定」手势。
+    private val twoFingerLongPressMs = 600L
+    private val twoFingerSlopPx = 30f * density
+    private var twoFingerDown = false
+    private var twoFingerStartX = 0f
+    private var twoFingerStartY = 0f
+    private val twoFingerRunnable = Runnable {
+        if (twoFingerDown) {
+            twoFingerDown = false
+            mode = Mode.IGNORE
+            onTwoFingerLongPress?.invoke()
+        }
+    }
+
+    private fun cancelTwoFingerLongPress() {
+        handler.removeCallbacks(twoFingerRunnable)
+        twoFingerDown = false
+    }
+
+    private fun startTwoFingerLongPress(event: MotionEvent) {
+        cancelTwoFingerLongPress()
+        twoFingerDown = true
+        twoFingerStartX = (event.getX(0) + event.getX(1)) / 2f
+        twoFingerStartY = (event.getY(0) + event.getY(1)) / 2f
+        handler.postDelayed(twoFingerRunnable, twoFingerLongPressMs)
+    }
+
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x12, 0x12, 0x12) }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(0x4E, 0x4E, 0x4E)
@@ -89,7 +135,10 @@ class TouchpadView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawText("单指移动 · 轻触左键 · 长按右键 · 双指滚动", width / 2f, height / 2f, hintPaint)
+        canvas.drawText(
+            if (locked) "触控已锁定 · 点顶部锁图标解锁" else hintText,
+            width / 2f, height / 2f, hintPaint,
+        )
     }
 
     /** 进入双指滚动：取前两根手指作为跟踪对象，取消尚未触发的点击/长按。 */
@@ -105,6 +154,7 @@ class TouchpadView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (locked) return true
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mode = Mode.ONE_FINGER
@@ -118,20 +168,37 @@ class TouchpadView @JvmOverloads constructor(
                 longPressFired = false
                 resetResidual()
                 cancelLongPressTimer()
+                cancelTwoFingerLongPress()
                 handler.postDelayed(longPressRunnable, longPressMs)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 true
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // 第二指按下：转入双指滚动；滚动中再落指不改变跟踪对象。
+                // 第二指按下：转入双指滚动；两指保持不动 600ms 触发「重新锁定」。
                 if (mode == Mode.ONE_FINGER && event.pointerCount >= 2) {
                     enterScroll(event)
+                }
+                if (event.pointerCount == 2) {
+                    startTwoFingerLongPress(event)
+                } else {
+                    cancelTwoFingerLongPress()
                 }
                 true
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (twoFingerDown) {
+                    if (event.pointerCount != 2) {
+                        cancelTwoFingerLongPress()
+                    } else {
+                        val avgX = (event.getX(0) + event.getX(1)) / 2f
+                        val avgY = (event.getY(0) + event.getY(1)) / 2f
+                        if (hypot(avgX - twoFingerStartX, avgY - twoFingerStartY) > twoFingerSlopPx) {
+                            cancelTwoFingerLongPress()
+                        }
+                    }
+                }
                 when (mode) {
                     Mode.ONE_FINGER -> {
                         // 兜底：多指同时移动但漏了 POINTER_DOWN 时转为滚动。
@@ -199,6 +266,7 @@ class TouchpadView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
+                cancelTwoFingerLongPress()
                 if (mode == Mode.SCROLL) {
                     // 一根手指抬起：停止滚动，剩余手指在全部抬起前忽略。
                     mode = Mode.IGNORE
@@ -223,6 +291,7 @@ class TouchpadView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP -> {
                 cancelLongPressTimer()
+                cancelTwoFingerLongPress()
                 if (mode == Mode.ONE_FINGER && !longPressFired) {
                     val index = event.findPointerIndex(activePointerId)
                     if (index >= 0) {
@@ -240,6 +309,7 @@ class TouchpadView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 cancelLongPressTimer()
+                cancelTwoFingerLongPress()
                 mode = Mode.IDLE
                 activePointerId = -1
                 true
@@ -251,6 +321,7 @@ class TouchpadView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelLongPressTimer()
+        cancelTwoFingerLongPress()
         super.onDetachedFromWindow()
     }
 }

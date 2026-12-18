@@ -33,4 +33,7 @@ object Haptics {
 
     /** 解锁触控板提醒：轻-短-长，与点赞反馈区分。 */
     fun unlock(ctx: Context) = play(ctx, longArrayOf(0, 45, 55, 140))
+
+    /** 重新上锁提醒：一记中等短震。 */
+    fun lock(ctx: Context) = play(ctx, longArrayOf(0, 80))
 }
