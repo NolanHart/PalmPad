@@ -27,6 +27,7 @@ public sealed class MessageRouter
                 break;
 
             case MoveToMsg moveTo:
+                _log($"[网页动作] 鼠标定位 ({moveTo.X:0.00}, {moveTo.Y:0.00})");
                 _injector.MoveTo(moveTo.X, moveTo.Y);
                 break;
 

@@ -660,6 +660,7 @@ class MainActivity : AppCompatActivity() {
             "left" -> {
                 client.send(KeyMsg("V", "tap"))
                 Haptics.tick(this)
+                appendLog("抖音分享：发送 V（不移动鼠标）")
             }
             "down" -> handleDouyinOpenAuthorPage()
         }
@@ -669,8 +670,10 @@ class MainActivity : AppCompatActivity() {
         client.send(KeyMsg("X", "tap"))
         douyinCommentsOpen = !douyinCommentsOpen
         // 评论区位于页面右侧；把鼠标移进去后，单指上下滑发出的滚轮会在评论区滚动。
-        client.send(MoveTo(if (douyinCommentsOpen) 0.82 else 0.50, 0.50))
+        val x = if (douyinCommentsOpen) 0.82 else 0.50
+        client.send(MoveTo(x, 0.50))
         Haptics.tick(this)
+        appendLog("抖音评论：${if (douyinCommentsOpen) "打开" else "关闭"}，鼠标定位 ($x, 0.50)")
     }
 
     private fun handleDouyinOpenAuthorPage() {
@@ -679,6 +682,7 @@ class MainActivity : AppCompatActivity() {
         // 作者主页打开后，把鼠标移到左侧主内容区，单指上下滑即可滚动浏览作品。
         client.send(MoveTo(0.40, 0.50))
         Haptics.tick(this)
+        appendLog("抖音作者主页：打开，鼠标定位 (0.40, 0.50)")
     }
 
     private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {
