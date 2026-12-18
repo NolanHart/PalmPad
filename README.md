@@ -355,3 +355,9 @@ PalmPad/
 ## 许可证
 
 本项目基于 [MIT License](LICENSE) 开源，Copyright (c) 2026 NolanHart。
+
+## 联系方式
+
+- 邮箱：nolanhart@yeah.net
+- GitHub：[@NolanHart](https://github.com/NolanHart)
+- 问题反馈：欢迎提交 [Issue](https://github.com/NolanHart/PalmPad/issues) 或 Pull Request。
