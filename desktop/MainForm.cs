@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using PalmPad.Desktop.Discovery;
 using PalmPad.Desktop.Injection;
 using PalmPad.Desktop.Net;
@@ -10,21 +11,33 @@ namespace PalmPad.Desktop;
 
 internal sealed class MainForm : Form
 {
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "PalmPad";
+
     private readonly PairingStore _pairing = new();
     private readonly Label _codeLabel;
     private readonly Label _addrLabel;
     private readonly ListBox _deviceList;
     private readonly TextBox _logBox;
+    private readonly CheckBox _autoStartBox;
+    private readonly bool _startMinimized;
+
+    private NotifyIcon? _trayIcon;
+    private bool _exitRequested;
+    private bool _trayTipShown;
+    private bool _loadingAutoStart;
     private DiscoveryServer? _discovery;
     private WsServer? _ws;
+    private BluetoothServer? _bluetooth;
 
-    public MainForm()
+    public MainForm(bool startMinimized = false)
     {
+        _startMinimized = startMinimized;
         Text = "PalmPad 服务端";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        ClientSize = new Size(460, 470);
+        ClientSize = new Size(460, 496);
         Font = new Font("Microsoft YaHei UI", 9F);
 
         // 配对码区
@@ -71,15 +84,30 @@ internal sealed class MainForm : Form
         logGroup.Controls.Add(_logBox);
         Controls.Add(logGroup);
 
+        // 开机自启（当前用户 HKCU Run，无需管理员权限）
+        _autoStartBox = new CheckBox
+        {
+            Text = "开机自启动（当前用户，最小化到托盘）",
+            Location = new Point(16, 460), Size = new Size(320, 24),
+        };
+        _autoStartBox.CheckedChanged += AutoStartBox_CheckedChanged;
+        Controls.Add(_autoStartBox);
+
         RefreshDevices();
         Load += MainForm_Load;
         FormClosing += MainForm_FormClosing;
+        Resize += MainForm_Resize;
     }
 
     private void MainForm_Load(object? sender, EventArgs e)
     {
-        _addrLabel.Text = $"发现端口 UDP {DiscoveryServer.DiscoveryPort}  ·  控制端口 TCP {DiscoveryServer.ControlPort}\n" +
+        _addrLabel.Text = $"发现端口 UDP {DiscoveryServer.DiscoveryPort}  ·  控制端口 TCP {DiscoveryServer.ControlPort}  ·  蓝牙 RFCOMM SPP\n" +
                           $"配对凭证目录：{Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)}\\PalmPad";
+        _loadingAutoStart = true;
+        _autoStartBox.Checked = IsAutoStartEnabled();
+        _loadingAutoStart = false;
+        InitTray();
+
         var log = new Action<string>(AppendLog);
         var router = new MessageRouter(new Win32InputInjector(), AppendLog);
         _pairing.CodeChanged = () =>
@@ -90,14 +118,135 @@ internal sealed class MainForm : Form
         };
         _discovery = new DiscoveryServer(_pairing, log);
         _ws = new WsServer(_pairing, router, log);
+        _bluetooth = new BluetoothServer(_pairing, router, log);
         _discovery.Start();
         _ws.Start();
+        _bluetooth.Start();
+
+        if (_startMinimized)
+        {
+            BeginInvoke(new Action(HideToTray));
+        }
+    }
+
+    private void InitTray()
+    {
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = "PalmPad 局域网遥控",
+            Visible = true,
+        };
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("显示主窗口", null, (_, _) => RestoreFromTray());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出 PalmPad", null, (_, _) => ExitApplication());
+        _trayIcon.ContextMenuStrip = menu;
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+    }
+
+    private void MainForm_Resize(object? sender, EventArgs e)
+    {
+        if (WindowState == FormWindowState.Minimized)
+        {
+            HideToTray();
+        }
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        ShowInTaskbar = false;
+        if (!_trayTipShown && _trayIcon is not null)
+        {
+            _trayTipShown = true;
+            _trayIcon.ShowBalloonTip(
+                2500,
+                "PalmPad 仍在后台运行",
+                "双击托盘图标可重新打开窗口，右键托盘图标可退出。",
+                ToolTipIcon.Info);
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void ExitApplication()
+    {
+        _exitRequested = true;
+        Close();
     }
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
+        // 关闭按钮/Alt+F4 只是最小化到托盘，服务继续在后台运行；退出请用托盘右键菜单。
+        if (!_exitRequested && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
         _discovery?.Dispose();
         _ws?.Dispose();
+        _bluetooth?.Dispose();
+    }
+
+    private static string ExecutableCommand()
+    {
+        var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+        return $"\"{exe}\" --tray";
+    }
+
+    private static bool IsAutoStartEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
+            return key?.GetValue(RunValueName) is string value && value.Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void AutoStartBox_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_loadingAutoStart) return;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
+            if (_autoStartBox.Checked)
+            {
+                key.SetValue(RunValueName, ExecutableCommand());
+                AppendLog("已开启开机自启动");
+            }
+            else
+            {
+                key.DeleteValue(RunValueName, false);
+                AppendLog("已关闭开机自启动");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"设置开机自启失败: {ex.Message}");
+            MessageBox.Show(this, $"设置开机自启动失败：{ex.Message}", "PalmPad",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _loadingAutoStart = true;
+            _autoStartBox.Checked = IsAutoStartEnabled();
+            _loadingAutoStart = false;
+        }
     }
 
     private void RemoveBtn_Click(object? sender, EventArgs e)

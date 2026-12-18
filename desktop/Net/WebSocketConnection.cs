@@ -9,7 +9,7 @@ namespace PalmPad.Desktop.Net;
 /// 仅监听局域网，支持客户端掩码帧与服务端非掩码帧；不含分片（客户端 JSON 为小帧）。
 /// 用 TcpListener 实现以避开 HttpListener 的 URL ACL 配置（免配置体验）。
 /// </summary>
-public sealed class WebSocketConnection : IDisposable
+public sealed class WebSocketConnection : IConnection
 {
     private const string Guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private const int MaxPayload = 1 << 20; // 1 MiB

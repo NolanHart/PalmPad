@@ -1,9 +1,18 @@
 package com.palmpad.app
 
+import android.Manifest
 import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -22,7 +31,9 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
@@ -48,7 +59,12 @@ import com.palmpad.app.ui.dp
 import com.palmpad.app.ui.rectRipple
 import com.palmpad.app.ui.roundedBg
 import com.palmpad.app.ui.roundedRipple
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -66,12 +82,21 @@ class MainActivity : AppCompatActivity() {
     // 连接页
     private lateinit var connectPanel: LinearLayout
     private lateinit var connectStatus: TextView
-    private lateinit var deviceContainer: LinearLayout
+    private lateinit var wifiContainer: LinearLayout
+    private lateinit var btContainer: LinearLayout
     private val devices = mutableListOf<DiscoveryClient.Device>()
+    private val bondedComputers = mutableListOf<BluetoothDevice>()
+    private val reachableBluetooth = mutableListOf<Pair<String, String>>()
+    private var btProbing = false
+    private var btProbeJob: Job? = null
+    private val bluetoothPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshBluetoothDevices() }
 
     // 触控页
     private lateinit var controlPanel: LinearLayout
     private lateinit var deviceNameText: TextView
+    private lateinit var latencyText: TextView
     private lateinit var touchpad: TouchpadView
     private lateinit var strip: SwipeStripView
     private lateinit var resizeHandle: ResizeHandleView
@@ -117,7 +142,7 @@ class MainActivity : AppCompatActivity() {
 
         store = PairingStore(this)
         settings = Settings(this)
-        client = InputClient(store, lifecycleScope)
+        client = InputClient(store, lifecycleScope, applicationContext)
         client.listener = object : InputClient.Listener {
             override fun onState(state: ConnState) = syncState(state)
             override fun onLog(message: String) = appendLog(message)
@@ -131,6 +156,11 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     Toast.makeText(this@MainActivity, "错误 $code: $message", Toast.LENGTH_LONG).show()
                 }
+            }
+            override fun onLatency(ms: Int) = runOnUiThread {
+                if (!::latencyText.isInitialized) return@runOnUiThread
+                latencyText.text = "${ms}ms"
+                latencyText.setTextColor(if (ms <= 60) Palette.accent else Color.rgb(0xFF, 0xB7, 0x4D))
             }
         }
 
@@ -207,15 +237,55 @@ class MainActivity : AppCompatActivity() {
         }
         connectPanel.addView(connectStatus)
 
-        val scroll = ScrollView(this).apply { isFillViewport = true }
-        deviceContainer = LinearLayout(this).apply {
+        val columns = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.bg)
+        }
+        columns.addView(buildDeviceColumn(wifi = true), LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        columns.addView(View(this).apply { setBackgroundColor(Palette.divider) },
+            LinearLayout.LayoutParams(1, LinearLayout.LayoutParams.MATCH_PARENT))
+        columns.addView(buildDeviceColumn(wifi = false), LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        connectPanel.addView(columns, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    /** 连接页左右分栏：左列 WiFi、右列蓝牙；每列标题固定，列表独立滚动。 */
+    private fun buildDeviceColumn(wifi: Boolean): LinearLayout {
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.bg)
         }
-        scroll.addView(deviceContainer, ViewGroup.LayoutParams(
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        header.addView(IconView(this,
+            if (wifi) IconType.WIFI else IconType.BLUETOOTH, Palette.textSecondary, 26, 18))
+        header.addView(TextView(this).apply {
+            text = if (wifi) "WiFi" else "蓝牙"
+            textSize = 14f
+            setTextColor(Palette.textSecondary)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = dp(10) })
+        column.addView(header, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
+        column.addView(divider())
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.bg)
+        }
+        scroll.addView(container, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        connectPanel.addView(scroll, LinearLayout.LayoutParams(
+        column.addView(scroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (wifi) wifiContainer = container else btContainer = container
+        return column
     }
 
     private fun buildControlPanel() {
@@ -259,6 +329,16 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(deviceNameText, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginStart = dp(8)
+            marginEnd = dp(4)
+        })
+        latencyText = TextView(this).apply {
+            text = "--"
+            textSize = 12f
+            setTextColor(Palette.textSecondary)
+            gravity = Gravity.CENTER
+        }
+        topBar.addView(latencyText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = dp(4)
         })
         val refreshBtn = IconView(this, IconType.REFRESH, Palette.textPrimary, 44, 21).apply {
@@ -925,6 +1005,10 @@ class MainActivity : AppCompatActivity() {
                 resetDouyinState()
                 setTouchLocked(false)
                 applyMode(ControlMode.TOUCHPAD)
+                if (::latencyText.isInitialized) {
+                    latencyText.text = "--"
+                    latencyText.setTextColor(Palette.textSecondary)
+                }
             }
             when (state) {
                 ConnState.ONLINE -> {
@@ -959,56 +1043,131 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun rebuildDeviceRows() {
-        deviceContainer.removeAllViews()
+        rebuildWifiRows()
+        rebuildBluetoothRows()
+    }
 
-        // Wifi 分组标题
-        val header = LinearLayout(this).apply {
+    private fun rebuildWifiRows() {
+        if (!::wifiContainer.isInitialized) return
+        wifiContainer.removeAllViews()
+        if (devices.isEmpty()) {
+            addColumnHintRow(wifiContainer,
+                if (scanning) "正在扫描局域网内的电脑…" else "未发现电脑\n点右上角 + 手动输入地址")
+            return
+        }
+        for (device in devices) {
+            val row = buildDeviceRow(device.name) {
+                connect(device.addr, device.port, device.pairingRequired, device.name)
+            }
+            wifiContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+            wifiContainer.addView(divider())
+        }
+    }
+
+    private fun rebuildBluetoothRows() {
+        if (!::btContainer.isInitialized) return
+        btContainer.removeAllViews()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission()) {
+            addColumnHintRow(btContainer, "需要蓝牙权限\n点击授权") { ensureBluetoothPermission() }
+            return
+        }
+        val adapter = try {
+            (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        } catch (_: Exception) {
+            null
+        }
+        if (adapter == null) {
+            addColumnHintRow(btContainer, "本机不支持经典蓝牙")
+            return
+        }
+        if (!adapter.isEnabled) {
+            addColumnHintRow(btContainer, "蓝牙未开启\n点击去系统设置开启") { openBluetoothSettings() }
+            return
+        }
+        if (bondedComputers.isEmpty()) {
+            addColumnHintRow(btContainer, "暂无已配对电脑\n请在系统蓝牙中配对电脑") { openBluetoothSettings() }
+            return
+        }
+        if (reachableBluetooth.isEmpty() && !btProbing) {
+            addColumnHintRow(btContainer, "未发现运行 PalmPad 的蓝牙电脑\n请确认电脑端已启动并开启蓝牙") {
+                startBluetoothProbe()
+            }
+            return
+        }
+        for ((name, mac) in reachableBluetooth.toList()) {
+            val row = buildDeviceRow(name) { connectBluetooth(mac, name) }
+            btContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+            btContainer.addView(divider())
+        }
+        if (btProbing && reachableBluetooth.isEmpty()) {
+            addColumnHintRow(btContainer, "正在查找运行 PalmPad 的电脑…")
+        }
+    }
+
+    private fun buildDeviceRow(name: String, onClick: () -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), 0, dp(18), 0)
+            setPadding(dp(10), 0, dp(8), 0)
+            background = rectRipple(0x22FFFFFF)
+            isClickable = true
+            setOnClickListener { onClick() }
         }
-        header.addView(IconView(this, IconType.WIFI, Palette.textSecondary, 28, 19))
-        header.addView(TextView(this).apply {
-            text = "Wifi"
+        row.addView(IconView(this, IconType.MONITOR, Palette.accent, 26, 18))
+        row.addView(TextView(this).apply {
+            text = name
             textSize = 14f
-            setTextColor(Palette.textSecondary)
+            setTextColor(Palette.textPrimary)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { marginStart = dp(18) })
-        deviceContainer.addView(header, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
-        deviceContainer.addView(divider())
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+        return row
+    }
 
-        for (device in devices) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(18), 0, dp(18), 0)
-                background = rectRipple(0x22FFFFFF)
+    private fun addColumnHintRow(container: LinearLayout, text: String, onClick: (() -> Unit)? = null) {
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(Palette.textSecondary)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setLineSpacing(0f, 1.2f)
+            if (onClick != null) {
                 isClickable = true
-                setOnClickListener {
-                    connect(device.addr, device.port, device.pairingRequired, device.name)
-                }
+                background = rectRipple(0x22FFFFFF)
+                setOnClickListener { onClick() }
             }
-            row.addView(IconView(this, IconType.MONITOR, Palette.accent, 28, 20))
-            row.addView(TextView(this).apply {
-                text = "${device.name} - WiFi"
-                textSize = 16f
-                setTextColor(Palette.textPrimary)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(18) })
-            deviceContainer.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
-            deviceContainer.addView(divider())
+        }
+        container.addView(tv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        container.addView(divider())
+    }
+
+    private fun safeBluetoothName(device: BluetoothDevice): String =
+        try {
+            device.name?.takeIf { it.isNotBlank() } ?: device.address
+        } catch (_: Exception) {
+            device.address
+        }
+
+    private fun openBluetoothSettings() {
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+        } catch (_: Exception) {
+            toast("请到系统设置中打开蓝牙")
         }
     }
 
     private fun scanDevices() {
         if (scanning) return
         scanning = true
-        runOnUiThread { connectStatus.text = "正在扫描局域网内的电脑…" }
+        runOnUiThread {
+            connectStatus.text = "正在扫描局域网内的电脑…"
+            if (::wifiContainer.isInitialized) rebuildWifiRows()
+        }
+        refreshBluetoothDevices()
         appendLog("开始扫描局域网…")
         lifecycleScope.launch {
             try {
@@ -1037,6 +1196,162 @@ class MainActivity : AppCompatActivity() {
         pendingDeviceName = displayName
         val code = if (store.isPaired(addr, port) || !needsPairing) null else ""
         client.connect(addr, port, code)
+    }
+
+    private fun hasBluetoothPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun ensureBluetoothPermission() {
+        if (hasBluetoothPermission()) {
+            refreshBluetoothDevices()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            } catch (_: Exception) {
+                refreshBluetoothDevices()
+            }
+        } else {
+            refreshBluetoothDevices()
+        }
+    }
+
+    /** 只保留可能是电脑的已配对设备（过滤耳机、音箱、车机等），并且排除纯 BLE 设备。 */
+    private fun isLikelyComputer(device: BluetoothDevice): Boolean {
+        return try {
+            if (device.type == BluetoothDevice.DEVICE_TYPE_LE) return false
+            val major = device.bluetoothClass?.majorDeviceClass ?: return true
+            major == 0 || major == BluetoothClass.Device.Major.COMPUTER
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun refreshBluetoothDevices() {
+        bondedComputers.clear()
+        try {
+            if (hasBluetoothPermission()) {
+                val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+                if (adapter != null && adapter.isEnabled) {
+                    val bonded = adapter.bondedDevices ?: emptySet()
+                    bondedComputers.addAll(bonded.filter { it.address?.isNotBlank() == true && isLikelyComputer(it) }
+                        .sortedBy { safeBluetoothName(it) })
+                }
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+        }
+        runOnUiThread {
+            if (::btContainer.isInitialized) rebuildBluetoothRows()
+        }
+        startBluetoothProbe()
+    }
+
+    /**
+     * 蓝牙探测：已配对电脑不一定在运行 PalmPad。逐个探测 SPP UUID 的 RFCOMM 连接，
+     * 能连上的才说明桌面端正在监听，显示在蓝牙列。
+     */
+    private fun startBluetoothProbe() {
+        btProbeJob?.cancel()
+        btProbeJob = null
+        reachableBluetooth.clear()
+        btProbing = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission()) {
+            runOnUiThread { if (::btContainer.isInitialized) rebuildBluetoothRows() }
+            return
+        }
+        val adapter = try {
+            (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        } catch (_: Exception) {
+            null
+        }
+        if (adapter == null || !adapter.isEnabled || bondedComputers.isEmpty()) {
+            runOnUiThread { if (::btContainer.isInitialized) rebuildBluetoothRows() }
+            return
+        }
+        val candidates = bondedComputers.map { it.address to safeBluetoothName(it) }
+        btProbing = true
+        runOnUiThread { if (::btContainer.isInitialized) rebuildBluetoothRows() }
+        btProbeJob = lifecycleScope.launch {
+            try {
+                // 安卓蓝牙栈会串行化 ACL 连接尝试，离线设备每个要等约 5s。
+                // 顺序探测“电脑类”已配对设备，找到一台真正运行 PalmPad 的即可停止。
+                for ((mac, name) in candidates) {
+                    val ok = probeRfcomm(mac)
+                    if (ok) {
+                        runOnUiThread {
+                            if (reachableBluetooth.none { it.second == mac }) {
+                                reachableBluetooth.add(name to mac)
+                            }
+                            if (::btContainer.isInitialized) rebuildBluetoothRows()
+                        }
+                        break
+                    }
+                }
+            } finally {
+                btProbing = false
+                runOnUiThread { if (::btContainer.isInitialized) rebuildBluetoothRows() }
+            }
+        }
+    }
+
+    /**
+     * 探测一个已配对设备是否在运行 PalmPad：尝试连接 SPP UUID，成功即说明桌面端在监听。
+     * 用独立线程 + join 超时，避免阻塞的 connect 让协程结构一直等待。
+     */
+    private suspend fun probeRfcomm(mac: String): Boolean = withContext(Dispatchers.IO) {
+        val adapter = try {
+            (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext false
+        val socket = try {
+            adapter.getRemoteDevice(mac).createRfcommSocketToServiceRecord(InputClient.SPP_UUID)
+        } catch (_: Exception) {
+            return@withContext false
+        }
+        val connected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val worker = Thread {
+            try {
+                socket.connect()
+                connected.set(true)
+            } catch (_: Exception) {
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            worker.join(6500L)
+            if (worker.isAlive) {
+                try { socket.close() } catch (_: Exception) {
+                }
+                worker.join(600L)
+            }
+        } catch (_: InterruptedException) {
+        } finally {
+            try { socket.close() } catch (_: Exception) {
+            }
+        }
+        Log.d("PalmPad", "蓝牙探测 $mac -> ${connected.get()}")
+        connected.get()
+    }
+
+    private fun connectBluetooth(mac: String, displayName: String) {
+        if (!hasBluetoothPermission()) {
+            ensureBluetoothPermission()
+            return
+        }
+        pendingDeviceName = displayName
+        val code = if (store.isPaired(mac, 0)) null else ""
+        client.connectBluetooth(mac, code)
     }
 
     private fun showPairingDialog() {

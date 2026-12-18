@@ -1,5 +1,8 @@
 package com.palmpad.app.net
 
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
 import android.util.Log
 import com.palmpad.app.pairing.PairingStore
 import com.palmpad.app.protocol.ErrorMsg
@@ -20,6 +23,11 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 enum class ConnState { IDLE, CONNECTING, ONLINE, RECONNECTING, ERROR }
@@ -31,6 +39,7 @@ enum class ConnState { IDLE, CONNECTING, ONLINE, RECONNECTING, ERROR }
 class InputClient(
     private val store: PairingStore,
     private val scope: CoroutineScope,
+    private val appContext: Context,
 ) {
     private val http = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS) // WebSocket 由心跳自行管理超时
@@ -47,6 +56,13 @@ class InputClient(
     private var retryCount = 0
     private var manualStop = true
 
+    // 蓝牙 RFCOMM 传输（与 Wi-Fi WebSocket 二选一）
+    private var useBluetooth = false
+    private var btSocket: BluetoothSocket? = null
+    private var btOutput: OutputStream? = null
+    private var btWriter: ExecutorService? = null
+    private val btWriteLock = Any()
+
     /** 连接代次：每次打开/断开递增，旧连接的回调一律忽略，避免并发连接互相干扰。 */
     private var socketSeq = 0
 
@@ -62,24 +78,51 @@ class InputClient(
         fun onPairingRequired()
         fun onConnected()
         fun onError(code: Int, message: String)
+        /** 心跳 RTT（毫秒），用于界面延迟显示。 */
+        fun onLatency(ms: Int) {}
     }
 
-    /** 连接指定电脑；pendingCode 非空时为首次配对流程。 */
+    /** 连接指定电脑（Wi-Fi WebSocket）；pendingCode 非空时为首次配对流程。 */
     fun connect(addr: String, port: Int, code: String? = null) {
         manualStop = false
+        useBluetooth = false
         targetAddr = addr
         targetPort = port
         pendingCode = code
         retryCount = 0
         heartbeatJob?.cancel()
         reconnectJob?.cancel()
+        socketSeq++
+        closeBluetoothSocket()
         val old = webSocket
         webSocket = null
         old?.cancel()
         openSocket()
     }
 
+    /** 通过经典蓝牙 RFCOMM（SPP）连接已配对的电脑；mac 为电脑蓝牙 MAC。 */
+    fun connectBluetooth(mac: String, code: String? = null) {
+        manualStop = false
+        useBluetooth = true
+        targetAddr = mac
+        targetPort = 0
+        pendingCode = code
+        retryCount = 0
+        heartbeatJob?.cancel()
+        reconnectJob?.cancel()
+        socketSeq++
+        val old = webSocket
+        webSocket = null
+        old?.cancel()
+        closeBluetoothSocket()
+        openSocket()
+    }
+
     private fun openSocket() {
+        if (useBluetooth) {
+            openBluetooth()
+            return
+        }
         val seq = ++socketSeq
         setState(ConnState.CONNECTING)
         val url = "ws://$targetAddr:$targetPort"
@@ -121,6 +164,102 @@ class InputClient(
         })
     }
 
+    private fun openBluetooth() {
+        val seq = ++socketSeq
+        setState(ConnState.CONNECTING)
+        listener?.onLog("蓝牙连接 $targetAddr")
+        scope.launch(Dispatchers.IO) {
+            try {
+                val adapter = (appContext.getSystemService(Context.BLUETOOTH_SERVICE)
+                    as? BluetoothManager)?.adapter
+                if (adapter == null || !adapter.isEnabled) {
+                    throw IllegalStateException("蓝牙不可用或未开启")
+                }
+                val device = adapter.getRemoteDevice(targetAddr)
+                try {
+                    adapter.cancelDiscovery()
+                } catch (_: Exception) {
+                }
+                val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                try {
+                    socket.connect()
+                } catch (e: Exception) {
+                    try { socket.close() } catch (_: Exception) {
+                    }
+                    throw e
+                }
+                if (seq != socketSeq) {
+                    try { socket.close() } catch (_: Exception) {
+                    }
+                    return@launch
+                }
+                btSocket = socket
+                val output = socket.outputStream
+                btOutput = output
+                btWriter = Executors.newSingleThreadExecutor()
+                listener?.onLog("蓝牙已连接，发送 hello")
+                startHeartbeat()
+                val paired = store.isPaired(targetAddr, targetPort)
+                send(Hello(store.deviceId, store.deviceName))
+                listener?.onLog(if (paired) "本机已记录该电脑，等待确认" else "本机未配对，等待服务端要求配对码")
+
+                val input = socket.inputStream
+                val buffer = ByteArray(4096)
+                val pending = ByteArrayOutputStream()
+                while (seq == socketSeq) {
+                    val n = try {
+                        input.read(buffer)
+                    } catch (_: Exception) {
+                        -1
+                    }
+                    if (n <= 0) break
+                    pending.write(buffer, 0, n)
+                    val bytes = pending.toByteArray()
+                    var start = 0
+                    for (i in bytes.indices) {
+                        if (bytes[i] == '\n'.code.toByte()) {
+                            val line = String(bytes, start, i - start, Charsets.UTF_8).trimEnd('\r')
+                            start = i + 1
+                            if (line.isNotEmpty() && seq == socketSeq) handleMessage(line)
+                        }
+                    }
+                    if (start > 0) {
+                        pending.reset()
+                        if (start < bytes.size) pending.write(bytes, start, bytes.size - start)
+                    }
+                    if (pending.size() > (1 shl 20)) break
+                }
+                if (seq == socketSeq) {
+                    listener?.onLog("蓝牙连接关闭")
+                    closeBluetoothSocket()
+                    heartbeatJob?.cancel()
+                    if (!manualStop) scheduleReconnect() else setState(ConnState.IDLE)
+                }
+            } catch (e: Exception) {
+                if (seq != socketSeq) return@launch
+                listener?.onLog("蓝牙连接失败: ${e.message}")
+                closeBluetoothSocket()
+                heartbeatJob?.cancel()
+                if (!manualStop) scheduleReconnect() else setState(ConnState.IDLE)
+            }
+        }
+    }
+
+    private fun closeBluetoothSocket() {
+        val writer = btWriter
+        btWriter = null
+        try { writer?.shutdownNow() } catch (_: Exception) {
+        }
+        val output = btOutput
+        btOutput = null
+        try { output?.close() } catch (_: Exception) {
+        }
+        val socket = btSocket
+        btSocket = null
+        try { socket?.close() } catch (_: Exception) {
+        }
+    }
+
     private fun handleMessage(text: String) {
         when (val msg = ServerMessage.parse(text)) {
             is HelloAck -> {
@@ -141,7 +280,10 @@ class InputClient(
                     }
                 }
             }
-            is Pong -> { /* 心跳回显，可用于测延迟 */ }
+            is Pong -> {
+                val rtt = (System.currentTimeMillis() - msg.t).coerceAtLeast(0L).toInt()
+                listener?.onLatency(rtt)
+            }
             is ErrorMsg -> {
                 if (msg.code == 2002) pendingCode = ""
                 listener?.onError(msg.code, msg.message)
@@ -158,14 +300,36 @@ class InputClient(
         listener?.onLog("已发送配对码")
     }
 
-    fun send(msg: Message): Boolean = webSocket?.send(msg.toJson()) ?: false
+    fun send(msg: Message): Boolean {
+        if (useBluetooth) {
+            val output = btOutput ?: return false
+            val writer = btWriter ?: return false
+            val json = msg.toJson()
+            return try {
+                writer.execute {
+                    try {
+                        synchronized(btWriteLock) {
+                            output.write((json + "\n").toByteArray(Charsets.UTF_8))
+                            output.flush()
+                        }
+                    } catch (_: Exception) {
+                        // 写失败由读循环发现断线并触发重连
+                    }
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return webSocket?.send(msg.toJson()) ?: false
+    }
 
     private fun startHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (true) {
-                delay(2000)
                 if (!send(Ping(System.currentTimeMillis()))) break
+                delay(2000)
             }
         }
     }
@@ -190,6 +354,7 @@ class InputClient(
         socketSeq++
         heartbeatJob?.cancel()
         reconnectJob?.cancel()
+        closeBluetoothSocket()
         val old = webSocket
         webSocket = null
         old?.close(1000, "user disconnect")
@@ -203,6 +368,9 @@ class InputClient(
 
     companion object {
         private const val TAG = "InputClient"
+
+        /** 经典蓝牙串口（SPP）服务 UUID，与电脑端 BluetoothServer 保持一致。 */
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 }
 

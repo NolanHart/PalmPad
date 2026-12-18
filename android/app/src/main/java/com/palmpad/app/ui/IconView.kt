@@ -9,7 +9,7 @@ import android.graphics.Typeface
 import android.view.View
 
 enum class IconType {
-    MENU, WIFI, MONITOR, BACK, REFRESH, PLUS, TOUCHPAD, GLOBE, KEYBOARD, CTRL, ARROW_RIGHT, LOCK,
+    MENU, WIFI, MONITOR, BACK, REFRESH, PLUS, TOUCHPAD, GLOBE, KEYBOARD, CTRL, ARROW_RIGHT, LOCK, BLUETOOTH,
 }
 
 /**
@@ -184,6 +184,19 @@ class IconView(
                 rect.set(l + w * 0.2f, t + h * 0.44f, r - w * 0.2f, b - h * 0.12f)
                 canvas.drawRoundRect(rect, w * 0.08f, w * 0.08f, strokePaint)
                 canvas.drawCircle(cx, t + h * 0.68f, w * 0.045f, fillPaint)
+            }
+
+            IconType.BLUETOOTH -> {
+                path.reset()
+                path.moveTo(cx, t + h * 0.08f)
+                path.lineTo(cx, b - h * 0.08f)
+                path.moveTo(cx, t + h * 0.08f)
+                path.lineTo(cx + w * 0.26f, t + h * 0.32f)
+                path.lineTo(cx - w * 0.26f, b - h * 0.32f)
+                path.moveTo(cx, b - h * 0.08f)
+                path.lineTo(cx + w * 0.26f, b - h * 0.32f)
+                path.lineTo(cx - w * 0.26f, t + h * 0.32f)
+                canvas.drawPath(path, strokePaint)
             }
         }
     }

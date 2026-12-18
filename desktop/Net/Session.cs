@@ -14,7 +14,7 @@ public sealed class Session
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
 
-    private readonly WebSocketConnection _ws;
+    private readonly IConnection _ws;
     private readonly PairingStore _pairing;
     private readonly MessageRouter _router;
     private readonly Action<string> _log;
@@ -30,7 +30,7 @@ public sealed class Session
     /// <summary>指针灵敏度系数，服务端二次调节（文档 3.1）。阶段 2 暴露给设置项，默认 1。</summary>
     public double Sensitivity { get; set; } = 1.0;
 
-    public Session(WebSocketConnection ws, PairingStore pairing, MessageRouter router, Action<string> log)
+    public Session(IConnection ws, PairingStore pairing, MessageRouter router, Action<string> log)
     {
         _ws = ws;
         _pairing = pairing;
