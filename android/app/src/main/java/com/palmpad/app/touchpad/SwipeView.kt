@@ -37,7 +37,7 @@ class SwipeView @JvmOverloads constructor(
     var onSingleFingerLongPressEnd: (() -> Unit)? = null
     var onTwoFingerLongPress: (() -> Unit)? = null
     var onTwoFingerDoubleTap: (() -> Unit)? = null
-    /** 双指滑动方向："left"（评论）/ "right"（分享）/ "down"（作者主页）。 */
+    /** 双指滑动方向："left"（分享）/ "right"（评论）/ "down"（作者主页）。 */
     var onTwoFingerSwipe: ((direction: String) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
@@ -427,7 +427,7 @@ class SwipeView @JvmOverloads constructor(
         canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
         canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 22f * density, hintPaint)
         canvas.drawText("单指长按 快进 · 双指双击 推荐/取消", cx, cy + 2f * density, hintPaint)
-        canvas.drawText("双指 ← 评论 · → 分享 · ↓ 作者主页", cx, cy + 26f * density, hintPaint)
+        canvas.drawText("双指 ← 分享 · → 评论 · ↓ 作者主页", cx, cy + 26f * density, hintPaint)
         canvas.drawText("双指长按 解锁/重新上锁触控板", cx, cy + 50f * density, hintPaint)
     }
 }
