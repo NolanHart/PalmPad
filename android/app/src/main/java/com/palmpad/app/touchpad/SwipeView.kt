@@ -5,43 +5,76 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
 import com.palmpad.app.ui.Palette
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
 
 /**
- * 抖音模式主手势区：识别上下短滑，一次短滑只发一步滚动（不做连续/惯性滚动）。
- * - 位移 > 60dp 且时长 < 400ms 判为一次切视频；
- * - 横向位移占比过大则忽略，避免误触；
- * - 手指上滑 → 下一个视频（Scroll lines=+1）；手指下滑 → 上一个视频（lines=-1）。
+ * 抖音模式全屏手势区（默认锁定态，盲操使用）：
+ * - 单指上/下滑（>60dp、<400ms、纵向主导）→ 一次性切视频（上滑 lines=+1 / 下滑 lines=-1）；
+ * - 单击（延迟 280ms 判定）→ 暂停/播放；
+ * - 双击（300ms 内、<24dp）→ 点赞 / 取消点赞 toggle；
+ * - 双指长按约 600ms（期间位移过大/手指变化则取消）→ 解锁内嵌触控板；
+ * 不做连续/惯性滚动；具体发送内容与触觉反馈由宿主决定。
  */
 class SwipeView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    /** up=true 表示向上滑（下一个视频）；false 表示向下滑（上一个视频）。 */
+    /** up=true 向上滑（下一个视频）；false 向下滑（上一个视频）。 */
     var onSwipe: ((up: Boolean) -> Unit)? = null
+    var onTap: (() -> Unit)? = null
+    var onDoubleTap: (() -> Unit)? = null
+    var onTwoFingerLongPress: (() -> Unit)? = null
 
     private val density = resources.displayMetrics.density
-    private val thresholdPx = 60f * density
-    private val maxDurationMs = 400L
+    private val swipeThresholdPx = 60f * density
+    private val tapSlopPx = 12f * density
+    private val doubleTapSlopPx = 24f * density
+    private val doubleTapTimeoutMs = 300L
+    private val tapDecisionDelayMs = 280L
+    private val maxSwipeDurationMs = 400L
+    private val maxTapDurationMs = 320L
+    private val twoFingerLongPressMs = 600L
+    private val unlockMoveSlopPx = 30f * density
+
+    private val handler = Handler(Looper.getMainLooper())
 
     private var tracking = false
     private var downX = 0f
     private var downY = 0f
     private var downTime = 0L
+    private var maxPointers = 0
+
+    // 单击延迟判定与双击识别
+    private var pendingFirstTap = false
+    private var singleTapRunnable: Runnable? = null
+    private var lastTapUpTime = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+
+    // 双指长按解锁
+    private var twoFingerDown = false
+    private var twoFingerLongPressed = false
+    private var twoFingerStartX = 0f
+    private var twoFingerStartY = 0f
+    private var twoFingerRunnable: Runnable? = null
 
     private var flashUpUntil = 0L
     private var flashDownUntil = 0L
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Palette.touchpadBg }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(0x50, 0x50, 0x50)
+        color = Color.rgb(0x58, 0x58, 0x58)
         textAlign = Paint.Align.CENTER
-        textSize = 14f * density
+        textSize = 13f * density
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -53,41 +86,174 @@ class SwipeView @JvmOverloads constructor(
     private val normalArrow = Color.rgb(0x5A, 0x5A, 0x5A)
     private val accent = Palette.accent
 
+    private fun cancelSingleTap() {
+        singleTapRunnable?.let { handler.removeCallbacks(it) }
+        singleTapRunnable = null
+        pendingFirstTap = false
+    }
+
+    private fun flushSingleTap() {
+        if (pendingFirstTap) {
+            cancelSingleTap()
+            onTap?.invoke()
+        }
+    }
+
+    private fun scheduleSingleTap() {
+        pendingFirstTap = true
+        val r = Runnable {
+            if (pendingFirstTap) {
+                pendingFirstTap = false
+                singleTapRunnable = null
+                onTap?.invoke()
+            }
+        }
+        singleTapRunnable = r
+        handler.postDelayed(r, tapDecisionDelayMs)
+    }
+
+    private fun cancelTwoFingerLongPress() {
+        twoFingerRunnable?.let { handler.removeCallbacks(it) }
+        twoFingerRunnable = null
+        twoFingerDown = false
+    }
+
+    private fun scheduleTwoFingerLongPress() {
+        cancelTwoFingerLongPress()
+        twoFingerDown = true
+        twoFingerLongPressed = false
+        val r = Runnable {
+            if (twoFingerDown && !twoFingerLongPressed) {
+                twoFingerLongPressed = true
+                twoFingerDown = false
+                twoFingerRunnable = null
+                onTwoFingerLongPress?.invoke()
+            }
+        }
+        twoFingerRunnable = r
+        handler.postDelayed(r, twoFingerLongPressMs)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val now = System.currentTimeMillis()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (pendingFirstTap) {
+                    val near = hypot(event.x - lastTapX, event.y - lastTapY) <= doubleTapSlopPx
+                    val quick = now - lastTapUpTime <= doubleTapTimeoutMs
+                    if (near && quick) {
+                        singleTapRunnable?.let { handler.removeCallbacks(it) }
+                        singleTapRunnable = null
+                    } else {
+                        flushSingleTap()
+                    }
+                }
                 tracking = true
                 downX = event.x
                 downY = event.y
-                downTime = System.currentTimeMillis()
+                downTime = now
+                maxPointers = 1
+                twoFingerDown = false
+                twoFingerLongPressed = false
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!tracking) return true
+                maxPointers = max(maxPointers, event.pointerCount)
+                if (event.pointerCount == 2 && maxPointers == 2) {
+                    flushSingleTap()
+                    twoFingerStartX = (event.getX(0) + event.getX(1)) / 2f
+                    twoFingerStartY = (event.getY(0) + event.getY(1)) / 2f
+                    scheduleTwoFingerLongPress()
+                } else if (event.pointerCount >= 3) {
+                    cancelTwoFingerLongPress()
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (twoFingerDown && event.pointerCount == 2) {
+                    val avgX = (event.getX(0) + event.getX(1)) / 2f
+                    val avgY = (event.getY(0) + event.getY(1)) / 2f
+                    if (hypot(avgX - twoFingerStartX, avgY - twoFingerStartY) > unlockMoveSlopPx) {
+                        cancelTwoFingerLongPress()
+                    }
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (twoFingerDown) {
+                    cancelTwoFingerLongPress()
+                }
+                return true
+            }
+
             MotionEvent.ACTION_UP -> {
-                if (tracking) {
-                    tracking = false
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    val elapsed = System.currentTimeMillis() - downTime
-                    if (elapsed < maxDurationMs && abs(dy) > thresholdPx && abs(dy) > abs(dx) * 1.2f) {
+                if (!tracking) return true
+                tracking = false
+                cancelTwoFingerLongPress()
+                val elapsed = now - downTime
+                val endX = event.getX(0)
+                val endY = event.getY(0)
+                val dx = endX - downX
+                val dy = endY - downY
+                val moved = hypot(dx, dy)
+                val wasTwoFingerLongPress = twoFingerLongPressed
+
+                if (maxPointers == 1) {
+                    if (elapsed < maxSwipeDurationMs &&
+                        abs(dy) > swipeThresholdPx &&
+                        abs(dy) > abs(dx) * 1.2f
+                    ) {
+                        flushSingleTap()
                         val up = dy < 0
-                        val now = System.currentTimeMillis()
                         if (up) flashUpUntil = now + 180 else flashDownUntil = now + 180
                         onSwipe?.invoke(up)
                         invalidate()
-                        postDelayed({ invalidate() }, 200)
+                        handler.postDelayed({ invalidate() }, 200)
+                    } else if (moved <= tapSlopPx && elapsed < maxTapDurationMs) {
+                        val nearFirst = pendingFirstTap &&
+                            now - lastTapUpTime <= doubleTapTimeoutMs &&
+                            hypot(downX - lastTapX, downY - lastTapY) <= doubleTapSlopPx
+                        if (nearFirst) {
+                            cancelSingleTap()
+                            onDoubleTap?.invoke()
+                        } else {
+                            flushSingleTap()
+                            lastTapUpTime = now
+                            lastTapX = downX
+                            lastTapY = downY
+                            scheduleSingleTap()
+                        }
+                    } else {
+                        flushSingleTap()
                     }
+                } else {
+                    flushSingleTap()
+                    // 多指（>=2）手势已由双指长按/忽略处理，不触发单击/滑动。
+                }
+                if (wasTwoFingerLongPress) {
+                    twoFingerLongPressed = false
                 }
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
                 tracking = false
+                cancelTwoFingerLongPress()
                 return true
             }
         }
         return true
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelSingleTap()
+        cancelTwoFingerLongPress()
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -98,7 +264,7 @@ class SwipeView @JvmOverloads constructor(
         val upActive = now < flashUpUntil
         val downActive = now < flashDownUntil
 
-        val spacing = (110f * density).coerceAtMost(height * 0.28f)
+        val spacing = (110f * density).coerceAtMost(height * 0.27f)
         val arrowHalfW = 22f * density
         val arrowH = 26f * density
 
@@ -118,8 +284,9 @@ class SwipeView @JvmOverloads constructor(
         arrowPath.lineTo(cx + arrowHalfW, cy + spacing - arrowH)
         canvas.drawPath(arrowPath, arrowPaint)
 
-        canvas.drawText("上滑 下一个视频", cx, cy - spacing + arrowH + 34f * density, hintPaint)
-        canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 20f * density, hintPaint)
-        canvas.drawText("手机音量键调节电脑音量", cx, cy + 8f * density, hintPaint)
+        canvas.drawText("上滑 下一个视频", cx, cy - spacing + arrowH + 32f * density, hintPaint)
+        canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
+        canvas.drawText("单击 暂停/播放 · 双击 点赞/取消", cx, cy - 12f * density, hintPaint)
+        canvas.drawText("双指长按 解锁触控板", cx, cy + 20f * density, hintPaint)
     }
 }

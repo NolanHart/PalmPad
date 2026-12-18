@@ -9,7 +9,7 @@ import android.graphics.Typeface
 import android.view.View
 
 enum class IconType {
-    MENU, WIFI, MONITOR, BACK, REFRESH, PLUS, TOUCHPAD, GLOBE, KEYBOARD, CTRL, ARROW_RIGHT,
+    MENU, WIFI, MONITOR, BACK, REFRESH, PLUS, TOUCHPAD, GLOBE, KEYBOARD, CTRL, ARROW_RIGHT, LOCK,
 }
 
 /**
@@ -173,6 +173,17 @@ class IconView(
                 path.lineTo(cx + w * 0.24f, cy)
                 path.close()
                 canvas.drawPath(path, fillPaint)
+            }
+
+            IconType.LOCK -> {
+                // 锁梁（半圆 + 两侧竖线）与锁体
+                rect.set(cx - w * 0.17f, t + h * 0.14f, cx + w * 0.17f, t + h * 0.5f)
+                canvas.drawArc(rect, 180f, 180f, false, strokePaint)
+                canvas.drawLine(cx - w * 0.17f, t + h * 0.32f, cx - w * 0.17f, t + h * 0.46f, strokePaint)
+                canvas.drawLine(cx + w * 0.17f, t + h * 0.32f, cx + w * 0.17f, t + h * 0.46f, strokePaint)
+                rect.set(l + w * 0.2f, t + h * 0.44f, r - w * 0.2f, b - h * 0.12f)
+                canvas.drawRoundRect(rect, w * 0.08f, w * 0.08f, strokePaint)
+                canvas.drawCircle(cx, t + h * 0.68f, w * 0.045f, fillPaint)
             }
         }
     }

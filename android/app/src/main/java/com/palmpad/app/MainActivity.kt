@@ -39,6 +39,7 @@ import com.palmpad.app.settings.Settings
 import com.palmpad.app.touchpad.SwipeStripView
 import com.palmpad.app.touchpad.SwipeView
 import com.palmpad.app.touchpad.TouchpadView
+import com.palmpad.app.ui.Haptics
 import com.palmpad.app.ui.IconType
 import com.palmpad.app.ui.IconView
 import com.palmpad.app.ui.Palette
@@ -81,6 +82,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var douyinTab: TextView
     private lateinit var douyinPage: LinearLayout
     private lateinit var douyinSwipe: SwipeView
+    private lateinit var douyinUnlockedBar: LinearLayout
+    private lateinit var douyinTouchpad: TouchpadView
+    private lateinit var topLockTool: IconView
 
     // 键盘面板（阶段 3）
     private lateinit var keyboardPanel: LinearLayout
@@ -94,6 +98,9 @@ class MainActivity : AppCompatActivity() {
     private var currentMode = ControlMode.TOUCHPAD
     private var keyboardOpen = false
     private var mouseButtonsVisible = true
+    private var touchLocked = false
+    private var douyinTouchpadUnlocked = false
+    private var douyinLiked = false
 
     private var pendingDeviceName = "已连接电脑"
     private var stripWidthPx = 0
@@ -258,6 +265,15 @@ class MainActivity : AppCompatActivity() {
                 scanDevices()
             }
         }
+        topLockTool = IconView(this, IconType.LOCK, Palette.textSecondary, 44, 20).apply {
+            contentDescription = "锁定/解锁触控"
+            background = rectRipple(0x22FFFFFF)
+            setOnClickListener {
+                setTouchLocked(!touchLocked)
+                toast(if (touchLocked) "触控已锁定" else "触控已解锁")
+            }
+        }
+        topBar.addView(topLockTool)
         topBar.addView(refreshBtn)
         controlPanel.addView(topBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
@@ -434,6 +450,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Palette.touchpadBg)
             visibility = View.GONE
         }
+
+        // 全屏手势区（默认锁定态，盲操使用）
         douyinSwipe = SwipeView(this).apply {
             onSwipe = { up ->
                 if (client.state == ConnState.ONLINE) {
@@ -441,73 +459,116 @@ class MainActivity : AppCompatActivity() {
                     client.send(Scroll(if (up) 1 else -1))
                 }
             }
+            onTap = {
+                if (client.state == ConnState.ONLINE) client.send(KeyMsg("SPACE", "tap"))
+            }
+            onDoubleTap = { handleDouyinDoubleTap() }
+            onTwoFingerLongPress = {
+                if (client.state == ConnState.ONLINE) {
+                    setDouyinTouchpadUnlocked(true)
+                    Haptics.unlock(this@MainActivity)
+                }
+            }
         }
         douyinPage.addView(douyinSwipe, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val btnRow = LinearLayout(this).apply {
+        // 解锁后的提示条 + 重新锁定
+        douyinUnlockedBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Palette.bg)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Palette.bar)
+            setPadding(dp(12), 0, dp(6), 0)
+            visibility = View.GONE
         }
-        addDouyinButton(btnRow, "暂停 / 播放", 1.3f, 18f) {
-            sendKey("SPACE", "tap")
-        }
-        addDouyinButton(btnRow, "静音", 1f, 18f) {
-            sendVolume("mute")
-        }
-        addDouyinButton(btnRow, "点赞", 0.9f, 16f) {
-            toast("点赞快捷键待验证网页版后启用")
-        }
-        douyinPage.addView(btnRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(84)))
-
-        val hint = TextView(this).apply {
-            text = "上滑下一个 / 下滑上一个 · 手机音量键调节电脑音量（仅抖音模式）"
-            textSize = 12f
+        val unlockedHint = TextView(this).apply {
+            text = "触控板已解锁 · 单指移动/轻触点击/双指滚动"
+            textSize = 13f
             setTextColor(Palette.textSecondary)
-            gravity = Gravity.CENTER
-            setBackgroundColor(Palette.bg)
-            setPadding(dp(8), 0, dp(8), dp(10))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        douyinPage.addView(hint, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun addDouyinButton(
-        row: LinearLayout,
-        label: String,
-        weight: Float,
-        textSizeSp: Float,
-        onClick: () -> Unit,
-    ) {
-        val tv = TextView(this).apply {
-            text = label
-            textSize = textSizeSp
-            setTextColor(Palette.textPrimary)
-            gravity = Gravity.CENTER
-            background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(8).toFloat())
+        douyinUnlockedBar.addView(unlockedHint, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val relockBtn = TextView(this).apply {
+            text = "重新锁定"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Palette.accent)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(5).toFloat())
             isClickable = true
-            setOnClickListener { onClick() }
+            setOnClickListener { setDouyinTouchpadUnlocked(false) }
         }
-        val lp = LinearLayout.LayoutParams(0,
-            LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
-            setMargins(dp(4), 0, dp(4), 0)
+        douyinUnlockedBar.addView(relockBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        douyinPage.addView(douyinUnlockedBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
+
+        // 内嵌触控板：仅在人眼观察操作（评论/收藏/分享）时解锁显示
+        douyinTouchpad = TouchpadView(this).apply {
+            sensitivity = settings.sensitivity
+            onInput = { msg ->
+                if (client.state == ConnState.ONLINE) client.send(msg)
+            }
+            visibility = View.GONE
         }
-        row.addView(tv, lp)
+        douyinPage.addView(douyinTouchpad, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
-    private fun sendVolume(action: String) {
-        if (client.state == ConnState.ONLINE) client.send(Volume(action))
+    /** 双击切换点赞：发送两次左键点击（电脑端双击）；两短震=点赞，一长震=取消。 */
+    private fun handleDouyinDoubleTap() {
+        if (client.state != ConnState.ONLINE) return
+        client.send(Click("left", "tap"))
+        client.send(Click("left", "tap"))
+        douyinLiked = !douyinLiked
+        if (douyinLiked) Haptics.doubleShort(this) else Haptics.longPulse(this)
+    }
+
+    private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {
+        if (!::douyinSwipe.isInitialized) return
+        douyinTouchpadUnlocked = unlocked
+        douyinUnlockedBar.visibility = if (unlocked) View.VISIBLE else View.GONE
+        douyinTouchpad.visibility = if (unlocked) View.VISIBLE else View.GONE
+        douyinSwipe.visibility = if (unlocked) View.GONE else View.VISIBLE
+        if (unlocked) douyinTouchpad.sensitivity = settings.sensitivity
+    }
+
+    private fun resetDouyinState() {
+        douyinLiked = false
+        if (::douyinSwipe.isInitialized) setDouyinTouchpadUnlocked(false)
+    }
+
+    /** 触控板模式防误触锁：锁定后触控板/右侧条/鼠标键/键盘均不生效。 */
+    private fun setTouchLocked(locked: Boolean) {
+        touchLocked = locked
+        if (::touchpad.isInitialized) {
+            touchpad.locked = locked
+            strip.locked = locked
+            resizeHandle.locked = locked
+        }
+        if (locked) {
+            if (::keyInput.isInitialized) resetKeyboard()
+        }
+        if (::topLockTool.isInitialized) {
+            topLockTool.setIconColor(if (locked) Palette.accent else Palette.textSecondary)
+        }
+        updateTouchpadModePanels()
     }
 
     /** 切换模式：同一 Activity 内两套页面共享同一条 WebSocket，不重连。 */
     private fun applyMode(mode: ControlMode) {
         if (!::douyinPage.isInitialized) return
-        if (currentMode != mode && mode == ControlMode.DOUYIN) {
-            keyboardOpen = false
-            setKeyboardPanelVisible(false)
-            hideSoftKeyboard()
+        if (currentMode != mode) {
+            if (mode == ControlMode.DOUYIN) {
+                keyboardOpen = false
+                setKeyboardPanelVisible(false)
+                hideSoftKeyboard()
+                setTouchLocked(false)
+            } else {
+                resetDouyinState()
+            }
         }
         currentMode = mode
         val touch = mode == ControlMode.TOUCHPAD
@@ -518,17 +579,22 @@ class MainActivity : AppCompatActivity() {
         if (::touchpadTool.isInitialized) {
             touchpadTool.setIconColor(if (touch) Palette.accent else Palette.textSecondary)
         }
+        if (::topLockTool.isInitialized) {
+            topLockTool.visibility = if (touch) View.VISIBLE else View.GONE
+        }
         updateTouchpadModePanels()
     }
 
     private fun updateTouchpadModePanels() {
         if (!::keyboardPanel.isInitialized) return
         val touch = currentMode == ControlMode.TOUCHPAD
-        keyboardPanel.visibility = if (touch && keyboardOpen) View.VISIBLE else View.GONE
-        mouseButtonRow.visibility = if (touch && mouseButtonsVisible) View.VISIBLE else View.GONE
+        keyboardPanel.visibility =
+            if (touch && keyboardOpen && !touchLocked) View.VISIBLE else View.GONE
+        mouseButtonRow.visibility =
+            if (touch && mouseButtonsVisible && !touchLocked) View.VISIBLE else View.GONE
         if (::keyboardTool.isInitialized) {
             keyboardTool.setIconColor(
-                if (touch && keyboardOpen) Palette.accent else Palette.textSecondary)
+                if (touch && keyboardOpen && !touchLocked) Palette.accent else Palette.textSecondary)
         }
     }
 
@@ -570,7 +636,9 @@ class MainActivity : AppCompatActivity() {
             background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(3).toFloat())
             isClickable = true
             setOnClickListener {
-                if (client.state == ConnState.ONLINE) client.send(Click(button, "tap"))
+                if (!touchLocked && client.state == ConnState.ONLINE) {
+                    client.send(Click(button, "tap"))
+                }
             }
         }
         val lp = LinearLayout.LayoutParams(0,
@@ -705,6 +773,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleKeyboardPanel() {
         if (!::keyboardPanel.isInitialized) return
+        if (touchLocked) {
+            toast("触控已锁定，请先点顶部锁图标解锁")
+            return
+        }
         if (!keyboardOpen && currentMode != ControlMode.TOUCHPAD) {
             applyMode(ControlMode.TOUCHPAD)
         }
@@ -752,11 +824,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendKey(code: String, action: String) {
+        if (touchLocked) return
         if (client.state == ConnState.ONLINE) client.send(KeyMsg(code, action))
     }
 
     private fun sendCtrlCombo(letter: String) {
-        if (client.state != ConnState.ONLINE) return
+        if (touchLocked || client.state != ConnState.ONLINE) return
         client.send(KeyMsg("CTRL", "down"))
         client.send(KeyMsg(letter, "tap"))
         client.send(KeyMsg("CTRL", "up"))
@@ -764,6 +837,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 把输入框里已落定的文本差量同步到电脑：新增发 text，删除发退格。 */
     private fun syncTextToPc(target: String) {
+        if (touchLocked) return
         if (target == sentText) return
         if (client.state != ConnState.ONLINE) {
             sentText = target
@@ -806,6 +880,8 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             if (state != ConnState.ONLINE) {
                 resetKeyboard()
+                resetDouyinState()
+                setTouchLocked(false)
                 applyMode(ControlMode.TOUCHPAD)
             }
             when (state) {
@@ -1045,6 +1121,9 @@ class MainActivity : AppCompatActivity() {
                 if (!fromUser) return
                 settings.sensitivityPercent = progress + 25
                 touchpad.sensitivity = settings.sensitivity
+                if (::douyinTouchpad.isInitialized) {
+                    douyinTouchpad.sensitivity = settings.sensitivity
+                }
                 value.text = getString(R.string.sensitivity_value, settings.sensitivity)
             }
             override fun onStartTrackingTouch(sb: SeekBar?) {}

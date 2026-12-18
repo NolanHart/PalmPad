@@ -26,6 +26,18 @@ class SwipeStripView @JvmOverloads constructor(
     /** up=true 表示向上滑（下一个视频）；false 表示向下滑（上一个视频）。 */
     var onStep: ((up: Boolean) -> Unit)? = null
 
+    /** 防误触锁：锁定后忽略触摸并隐藏箭头。 */
+    var locked: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                touching = false
+                highlightUp = false
+                highlightDown = false
+            }
+            invalidate()
+        }
+
     private val density = resources.displayMetrics.density
     private val arrowZonePx = 64f * density
     private val swipeStepPx = 44f * density
@@ -71,6 +83,7 @@ class SwipeStripView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (locked) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touching = true
@@ -133,6 +146,7 @@ class SwipeStripView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
 
         canvas.drawRoundRect(0f, 0f, w, h, 4f * density, 4f * density, bgPaint)
+        if (locked) return
 
         val arrowHalf = 6.5f * density
         val arrowHeight = 4.5f * density

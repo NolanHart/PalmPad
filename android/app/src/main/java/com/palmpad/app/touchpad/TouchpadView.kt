@@ -67,6 +67,18 @@ class TouchpadView @JvmOverloads constructor(
     private var scrollLastY = 0f
     private var scrollResidualY = 0f
 
+    /** 防误触锁：锁定后忽略所有触摸，并在画面上提示解锁方式。 */
+    var locked: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                cancelLongPressTimer()
+                mode = Mode.IDLE
+                activePointerId = -1
+            }
+            invalidate()
+        }
+
     private val handler = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable {
         if (mode == Mode.ONE_FINGER && !movedBeyondSlop) {
@@ -89,7 +101,11 @@ class TouchpadView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawText("单指移动 · 轻触左键 · 长按右键 · 双指滚动", width / 2f, height / 2f, hintPaint)
+        if (locked) {
+            canvas.drawText("触控已锁定 · 点顶部锁图标解锁", width / 2f, height / 2f, hintPaint)
+        } else {
+            canvas.drawText("单指移动 · 轻触左键 · 长按右键 · 双指滚动", width / 2f, height / 2f, hintPaint)
+        }
     }
 
     /** 进入双指滚动：取前两根手指作为跟踪对象，取消尚未触发的点击/长按。 */
@@ -105,6 +121,7 @@ class TouchpadView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (locked) return true
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mode = Mode.ONE_FINGER
