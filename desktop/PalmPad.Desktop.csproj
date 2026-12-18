@@ -8,10 +8,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PalmPad</AssemblyName>
     <RootNamespace>PalmPad.Desktop</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.2.2" />
+    <EmbeddedResource Include="app.ico" LogicalName="PalmPad.Desktop.app.ico" />
   </ItemGroup>
 
 </Project>

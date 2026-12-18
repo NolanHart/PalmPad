@@ -23,6 +23,7 @@ internal sealed class MainForm : Form
     private readonly bool _startMinimized;
 
     private NotifyIcon? _trayIcon;
+    private Icon? _appIcon;
     private bool _exitRequested;
     private bool _trayTipShown;
     private bool _loadingAutoStart;
@@ -39,6 +40,7 @@ internal sealed class MainForm : Form
         MaximizeBox = false;
         ClientSize = new Size(460, 496);
         Font = new Font("Microsoft YaHei UI", 9F);
+        ApplyAppIcon();
 
         // 配对码区
         var group = new GroupBox { Text = "配对码（首次连接时输入）", Location = new Point(16, 16), Size = new Size(428, 104) };
@@ -129,11 +131,26 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void ApplyAppIcon()
+    {
+        try
+        {
+            using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("PalmPad.Desktop.app.ico");
+            if (stream is null) return;
+            _appIcon = new Icon(stream);
+            Icon = _appIcon;
+        }
+        catch
+        {
+            // 图标加载失败不影响功能，回退系统默认图标
+        }
+    }
+
     private void InitTray()
     {
         _trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = _appIcon ?? SystemIcons.Application,
             Text = "PalmPad 局域网遥控",
             Visible = true,
         };
@@ -200,6 +217,8 @@ internal sealed class MainForm : Form
         _discovery?.Dispose();
         _ws?.Dispose();
         _bluetooth?.Dispose();
+        _appIcon?.Dispose();
+        _appIcon = null;
     }
 
     private static string ExecutableCommand()
