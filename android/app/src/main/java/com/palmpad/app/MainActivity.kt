@@ -482,6 +482,7 @@ class MainActivity : AppCompatActivity() {
                 if (client.state == ConnState.ONLINE) client.send(KeyMsg("SPACE", "tap"))
             }
             onDoubleTap = { handleDouyinDoubleTap() }
+            onSingleFingerLongPress = { handleDouyinCancelLike() }
             onTwoFingerLongPress = {
                 if (client.state == ConnState.ONLINE) {
                     setDouyinTouchpadUnlocked(true)
@@ -519,6 +520,16 @@ class MainActivity : AppCompatActivity() {
         client.send(Click("left", "tap"))
         douyinLiked = !douyinLiked
         if (douyinLiked) Haptics.doubleShort(this) else Haptics.longPulse(this)
+    }
+
+    /** 单指长按取消点赞：仅当前本地状态为已点赞时发送双击取消，一长震确认。 */
+    private fun handleDouyinCancelLike() {
+        if (client.state != ConnState.ONLINE) return
+        if (!douyinLiked) return
+        client.send(Click("left", "tap"))
+        client.send(Click("left", "tap"))
+        douyinLiked = false
+        Haptics.longPulse(this)
     }
 
     private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {

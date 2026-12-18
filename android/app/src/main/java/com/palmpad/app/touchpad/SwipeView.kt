@@ -32,6 +32,7 @@ class SwipeView @JvmOverloads constructor(
     var onSwipe: ((up: Boolean) -> Unit)? = null
     var onTap: (() -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
+    var onSingleFingerLongPress: (() -> Unit)? = null
     var onTwoFingerLongPress: (() -> Unit)? = null
 
     private val density = resources.displayMetrics.density
@@ -42,6 +43,7 @@ class SwipeView @JvmOverloads constructor(
     private val tapDecisionDelayMs = 280L
     private val maxSwipeDurationMs = 400L
     private val maxTapDurationMs = 320L
+    private val singleLongPressMs = 500L
     private val twoFingerLongPressMs = 600L
     private val unlockMoveSlopPx = 30f * density
 
@@ -66,6 +68,10 @@ class SwipeView @JvmOverloads constructor(
     private var twoFingerStartX = 0f
     private var twoFingerStartY = 0f
     private var twoFingerRunnable: Runnable? = null
+
+    // 单指长按取消点赞
+    private var singleLongPressFired = false
+    private var singleLongPressRunnable: Runnable? = null
 
     private var flashUpUntil = 0L
     private var flashDownUntil = 0L
@@ -118,6 +124,26 @@ class SwipeView @JvmOverloads constructor(
         twoFingerDown = false
     }
 
+    private fun cancelSingleLongPress() {
+        singleLongPressRunnable?.let { handler.removeCallbacks(it) }
+        singleLongPressRunnable = null
+    }
+
+    private fun startSingleLongPress() {
+        cancelSingleLongPress()
+        val r = Runnable {
+            singleLongPressRunnable = null
+            if (tracking && maxPointers == 1 && !twoFingerDown && !singleLongPressFired) {
+                singleLongPressFired = true
+                // 取消待判定的单击/双击，避免长按松手时误触发暂停/播放。
+                cancelSingleTap()
+                onSingleFingerLongPress?.invoke()
+            }
+        }
+        singleLongPressRunnable = r
+        handler.postDelayed(r, singleLongPressMs)
+    }
+
     private fun scheduleTwoFingerLongPress() {
         cancelTwoFingerLongPress()
         twoFingerDown = true
@@ -155,12 +181,15 @@ class SwipeView @JvmOverloads constructor(
                 maxPointers = 1
                 twoFingerDown = false
                 twoFingerLongPressed = false
+                singleLongPressFired = false
+                startSingleLongPress()
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (!tracking) return true
+                cancelSingleLongPress()
                 maxPointers = max(maxPointers, event.pointerCount)
                 if (event.pointerCount == 2 && maxPointers == 2) {
                     flushSingleTap()
@@ -174,6 +203,11 @@ class SwipeView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (!singleLongPressFired && maxPointers == 1) {
+                    if (hypot(event.getX(0) - downX, event.getY(0) - downY) > tapSlopPx) {
+                        cancelSingleLongPress()
+                    }
+                }
                 if (twoFingerDown && event.pointerCount == 2) {
                     val avgX = (event.getX(0) + event.getX(1)) / 2f
                     val avgY = (event.getY(0) + event.getY(1)) / 2f
@@ -194,6 +228,7 @@ class SwipeView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
                 tracking = false
+                cancelSingleLongPress()
                 cancelTwoFingerLongPress()
                 val elapsed = now - downTime
                 val endX = event.getX(0)
@@ -202,6 +237,13 @@ class SwipeView @JvmOverloads constructor(
                 val dy = endY - downY
                 val moved = hypot(dx, dy)
                 val wasTwoFingerLongPress = twoFingerLongPressed
+                val wasSingleLongPress = singleLongPressFired
+
+                if (wasSingleLongPress) {
+                    singleLongPressFired = false
+                    twoFingerLongPressed = false
+                    return true
+                }
 
                 if (maxPointers == 1) {
                     if (elapsed < maxSwipeDurationMs &&
@@ -243,7 +285,9 @@ class SwipeView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 tracking = false
+                cancelSingleLongPress()
                 cancelTwoFingerLongPress()
+                singleLongPressFired = false
                 return true
             }
         }
@@ -252,6 +296,7 @@ class SwipeView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelSingleTap()
+        cancelSingleLongPress()
         cancelTwoFingerLongPress()
         super.onDetachedFromWindow()
     }
@@ -286,7 +331,7 @@ class SwipeView @JvmOverloads constructor(
 
         canvas.drawText("上滑 下一个视频", cx, cy - spacing + arrowH + 32f * density, hintPaint)
         canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
-        canvas.drawText("单击 暂停/播放 · 双击 点赞/取消", cx, cy - 12f * density, hintPaint)
-        canvas.drawText("双指长按 解锁触控板", cx, cy + 20f * density, hintPaint)
+        canvas.drawText("单击 暂停/播放 · 双击 点赞", cx, cy - 12f * density, hintPaint)
+        canvas.drawText("单指长按 取消点赞 · 双指长按 解锁", cx, cy + 20f * density, hintPaint)
     }
 }
