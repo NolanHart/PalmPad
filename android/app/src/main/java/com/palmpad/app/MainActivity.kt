@@ -513,21 +513,19 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
-    /** 双击切换点赞：发送两次左键点击（电脑端双击）；两短震=点赞，一长震=取消。 */
+    /** 双击切换点赞：发送抖音网页版快捷键 Z（点赞/取消切换），两短震=点赞、一长震=取消。 */
     private fun handleDouyinDoubleTap() {
         if (client.state != ConnState.ONLINE) return
-        client.send(Click("left", "tap"))
-        client.send(Click("left", "tap"))
+        client.send(KeyMsg("Z", "tap"))
         douyinLiked = !douyinLiked
         if (douyinLiked) Haptics.doubleShort(this) else Haptics.longPulse(this)
     }
 
-    /** 单指长按取消点赞：仅当前本地状态为已点赞时发送双击取消，一长震确认。 */
+    /** 单指长按取消点赞：仅当前本地状态为已点赞时发送快捷键 Z 取消，一长震确认。 */
     private fun handleDouyinCancelLike() {
         if (client.state != ConnState.ONLINE) return
         if (!douyinLiked) return
-        client.send(Click("left", "tap"))
-        client.send(Click("left", "tap"))
+        client.send(KeyMsg("Z", "tap"))
         douyinLiked = false
         Haptics.longPulse(this)
     }
