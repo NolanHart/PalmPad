@@ -9,9 +9,6 @@ public interface IInputInjector
     /// <summary>相对移动指针，dx 右正、dy 下正（鼠标计数）。</summary>
     void Move(int dx, int dy);
 
-    /// <summary>绝对移动鼠标到主屏幕归一化坐标（x/y ∈ [0,1]），用于网页动作后聚焦评论区/作者主页。</summary>
-    void MoveTo(double x, double y) { }
-
     /// <summary>鼠标按键：button=left/right/middle，action=tap/down/up。</summary>
     void Click(string button, string action);
 

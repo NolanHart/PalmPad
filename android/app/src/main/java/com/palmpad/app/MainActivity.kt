@@ -44,7 +44,6 @@ import com.palmpad.app.net.InputClient
 import com.palmpad.app.pairing.PairingStore
 import com.palmpad.app.protocol.Click
 import com.palmpad.app.protocol.KeyMsg
-import com.palmpad.app.protocol.MoveTo
 import com.palmpad.app.protocol.Scroll
 import com.palmpad.app.protocol.TextMsg
 import com.palmpad.app.protocol.Volume
@@ -133,12 +132,11 @@ class MainActivity : AppCompatActivity() {
     private var currentMode = ControlMode.TOUCHPAD
     private var keyboardOpen = false
     private var mouseButtonsVisible = true
-    private var touchLocked = false
+    private var touchpadModeLocked = false
     private var douyinModeLocked = true
     private var douyinTouchpadUnlocked = false
     private var douyinLiked = false
     private var douyinRecommended = false
-    private var douyinCommentsOpen = false
     private var douyinFastForwardJob: Job? = null
 
     private var pendingDeviceName = "已连接电脑"
@@ -378,8 +376,8 @@ class MainActivity : AppCompatActivity() {
                     updateModeLockIcon()
                     toast(if (douyinModeLocked) "抖音模式已锁定" else "抖音模式已解锁，可切换模式")
                 } else {
-                    setTouchLocked(!touchLocked)
-                    toast(if (touchLocked) "触控已锁定" else "触控已解锁")
+                    setTouchpadModeLocked(!touchpadModeLocked)
+                    toast(if (touchpadModeLocked) "触控板模式已锁定，防止误切抖音模式" else "触控板模式已解锁，可切换模式")
                 }
             }
         }
@@ -651,7 +649,7 @@ class MainActivity : AppCompatActivity() {
     /**
      * 双指滑动网页动作：
      * ← 分享（仅发送快捷键 V）
-     * ↓ 作者主页（打开后鼠标移到主页内容区，单指上下滑浏览作者作品）
+     * ↓ 作者主页（仅发送快捷键 F）
      * 评论改为单指左/右滑（见 handleDouyinCommentsToggle / SwipeView.onSingleFingerHorizontalSwipe）。
      */
     private fun handleDouyinTwoFingerSwipe(direction: String) {
@@ -660,7 +658,7 @@ class MainActivity : AppCompatActivity() {
             "left" -> {
                 client.send(KeyMsg("V", "tap"))
                 Haptics.tick(this)
-                appendLog("抖音分享：发送 V（不移动鼠标）")
+                appendLog("抖音分享：发送 V")
             }
             "down" -> handleDouyinOpenAuthorPage()
         }
@@ -668,21 +666,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDouyinCommentsToggle() {
         client.send(KeyMsg("X", "tap"))
-        douyinCommentsOpen = !douyinCommentsOpen
-        // 评论区位于页面右侧；把鼠标移进去后，单指上下滑发出的滚轮会在评论区滚动。
-        val x = if (douyinCommentsOpen) 0.82 else 0.50
-        client.send(MoveTo(x, 0.50))
         Haptics.tick(this)
-        appendLog("抖音评论：${if (douyinCommentsOpen) "打开" else "关闭"}，鼠标定位 ($x, 0.50)")
+        appendLog("抖音评论：切换评论区")
     }
 
     private fun handleDouyinOpenAuthorPage() {
         client.send(KeyMsg("F", "tap"))
-        douyinCommentsOpen = false
-        // 作者主页打开后，把鼠标移到左侧主内容区，单指上下滑即可滚动浏览作品。
-        client.send(MoveTo(0.40, 0.50))
         Haptics.tick(this)
-        appendLog("抖音作者主页：打开，鼠标定位 (0.40, 0.50)")
+        appendLog("抖音作者主页：打开")
     }
 
     private fun setDouyinTouchpadUnlocked(unlocked: Boolean) {
@@ -697,7 +688,6 @@ class MainActivity : AppCompatActivity() {
         handleDouyinFastForwardStop()
         douyinLiked = false
         douyinRecommended = false
-        douyinCommentsOpen = false
         if (::douyinSwipe.isInitialized) setDouyinTouchpadUnlocked(false)
     }
 
@@ -711,7 +701,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModeLockIcon() {
         if (::modeLockTool.isInitialized) {
-            val locked = if (currentMode == ControlMode.DOUYIN) douyinModeLocked else touchLocked
+            val locked = if (currentMode == ControlMode.DOUYIN) douyinModeLocked else touchpadModeLocked
             modeLockTool.setIconColor(if (locked) Palette.accent else Palette.textSecondary)
         }
         updateBackAppearance()
@@ -724,8 +714,8 @@ class MainActivity : AppCompatActivity() {
             warnDouyinModeLocked()
             return
         }
-        if (isBackLockedByTouchLock()) {
-            toast("触控已锁定，点顶部锁图标解锁后再返回")
+        if (isBackLockedByTouchpadModeLock()) {
+            toast("触控板模式已锁定，点顶部锁图标解锁后再返回")
             return
         }
         if (backArmed) {
@@ -745,14 +735,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 当前是否被锁图标锁住，从而禁止返回连接页。 */
-    private fun isBackLockedByTouchLock(): Boolean =
-        currentMode == ControlMode.TOUCHPAD && touchLocked
+    private fun isBackLockedByTouchpadModeLock(): Boolean =
+        currentMode == ControlMode.TOUCHPAD && touchpadModeLocked
 
     /** 返回图标外观：锁定态置灰禁用；已按一次时高亮等待第二次点击。 */
     private fun updateBackAppearance() {
         if (!::backTool.isInitialized) return
         when {
-            isDouyinModeLocked() || isBackLockedByTouchLock() -> {
+            isDouyinModeLocked() || isBackLockedByTouchpadModeLock() -> {
                 backTool.removeCallbacks(backDisarmRunnable)
                 backArmed = false
                 backTool.setIconColor(Palette.textDim)
@@ -770,26 +760,22 @@ class MainActivity : AppCompatActivity() {
         updateBackAppearance()
     }
 
-    /** 触控板模式防误触锁：锁定后触控板/右侧条/分隔条/鼠标键/键盘均不生效。 */
-    private fun setTouchLocked(locked: Boolean) {
-        touchLocked = locked
-        if (::touchpad.isInitialized) {
-            touchpad.locked = locked
-            strip.locked = locked
-            resizeHandle.locked = locked
-        }
-        if (locked && ::keyInput.isInitialized) {
-            resetKeyboard()
-        }
+    /** 触控板模式锁：只阻止误触切到抖音模式/返回连接页，不影响触控板、键盘、鼠标键等输入。 */
+    private fun setTouchpadModeLocked(locked: Boolean) {
+        touchpadModeLocked = locked
         updateModeLockIcon()
         updateTouchpadModePanels()
     }
 
-    /** 用户触发的模式切换入口：抖音模式锁定期间禁止切回触控板模式。 */
+    /** 用户触发的模式切换入口：对应模式锁定时禁止切换。 */
     private fun trySwitchMode(mode: ControlMode): Boolean {
         if (currentMode == mode) return true
         if (isDouyinModeLocked()) {
             warnDouyinModeLocked()
+            return false
+        }
+        if (currentMode == ControlMode.TOUCHPAD && touchpadModeLocked && mode == ControlMode.DOUYIN) {
+            toast("触控板模式已锁定，点顶部锁图标解锁后再切换")
             return false
         }
         applyMode(mode)
@@ -804,7 +790,7 @@ class MainActivity : AppCompatActivity() {
                 keyboardOpen = false
                 setKeyboardPanelVisible(false)
                 hideSoftKeyboard()
-                setTouchLocked(false)
+                setTouchpadModeLocked(false)
             } else {
                 resetDouyinState()
             }
@@ -813,7 +799,7 @@ class MainActivity : AppCompatActivity() {
         val touch = mode == ControlMode.TOUCHPAD
         // 每次进入抖音模式都默认上锁；回到触控板模式后锁状态复位，等待下次进入。
         douyinModeLocked = true
-        if (touch) touchLocked = false
+        if (touch) touchpadModeLocked = false
         styleTab(touchTab, touch)
         styleTab(douyinTab, !touch)
         douyinPage.visibility = if (touch) View.GONE else View.VISIBLE
@@ -832,12 +818,12 @@ class MainActivity : AppCompatActivity() {
         if (!::keyboardPanel.isInitialized) return
         val touch = currentMode == ControlMode.TOUCHPAD
         keyboardPanel.visibility =
-            if (touch && keyboardOpen && !touchLocked) View.VISIBLE else View.GONE
+            if (touch && keyboardOpen) View.VISIBLE else View.GONE
         mouseButtonRow.visibility =
-            if (touch && mouseButtonsVisible && !touchLocked) View.VISIBLE else View.GONE
+            if (touch && mouseButtonsVisible) View.VISIBLE else View.GONE
         if (::keyboardTool.isInitialized) {
             keyboardTool.setIconColor(
-                if (touch && keyboardOpen && !touchLocked) Palette.accent else Palette.textSecondary)
+                if (touch && keyboardOpen) Palette.accent else Palette.textSecondary)
         }
     }
 
@@ -879,7 +865,7 @@ class MainActivity : AppCompatActivity() {
             background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(3).toFloat())
             isClickable = true
             setOnClickListener {
-                if (!touchLocked && client.state == ConnState.ONLINE) {
+                if (client.state == ConnState.ONLINE) {
                     client.send(Click(button, "tap"))
                 }
             }
@@ -1016,10 +1002,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleKeyboardPanel() {
         if (!::keyboardPanel.isInitialized) return
-        if (touchLocked) {
-            toast("触控已锁定，请先点顶部锁图标解锁")
-            return
-        }
         if (!keyboardOpen && currentMode != ControlMode.TOUCHPAD) {
             if (!trySwitchMode(ControlMode.TOUCHPAD)) return
         }
@@ -1067,12 +1049,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendKey(code: String, action: String) {
-        if (touchLocked) return
         if (client.state == ConnState.ONLINE) client.send(KeyMsg(code, action))
     }
 
     private fun sendCtrlCombo(letter: String) {
-        if (touchLocked || client.state != ConnState.ONLINE) return
+        if (client.state != ConnState.ONLINE) return
         client.send(KeyMsg("CTRL", "down"))
         client.send(KeyMsg(letter, "tap"))
         client.send(KeyMsg("CTRL", "up"))
@@ -1080,7 +1061,6 @@ class MainActivity : AppCompatActivity() {
 
     /** 把输入框里已落定的文本差量同步到电脑：新增发 text，删除发退格。 */
     private fun syncTextToPc(target: String) {
-        if (touchLocked) return
         if (target == sentText) return
         if (client.state != ConnState.ONLINE) {
             sentText = target
@@ -1124,7 +1104,7 @@ class MainActivity : AppCompatActivity() {
             if (state != ConnState.ONLINE) {
                 resetKeyboard()
                 resetDouyinState()
-                setTouchLocked(false)
+                setTouchpadModeLocked(false)
                 resetBackArm()
                 applyMode(ControlMode.TOUCHPAD)
                 if (::latencyText.isInitialized) {
@@ -1567,9 +1547,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
-        // 锁定状态下禁止打开设置/调节灵敏度，避免误触修改
-        if (touchLocked) {
-            toast("触控已锁定，请先点顶部锁图标解锁后再调设置")
+        // 模式锁定状态下禁止打开设置/调节灵敏度，避免误触修改
+        if (touchpadModeLocked) {
+            toast("触控板模式已锁定，请先点顶部锁图标解锁后再调设置")
             return
         }
         if (isDouyinModeLocked()) {
@@ -1609,7 +1589,7 @@ class MainActivity : AppCompatActivity() {
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                if (touchLocked || isDouyinModeLocked()) return
+                if (touchpadModeLocked || isDouyinModeLocked()) return
                 settings.sensitivityPercent = progress + 25
                 touchpad.sensitivity = settings.sensitivity
                 if (::douyinTouchpad.isInitialized) {

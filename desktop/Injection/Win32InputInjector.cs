@@ -66,15 +66,6 @@ public sealed class Win32InputInjector : IInputInjector
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetCursorPos(int x, int y);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int nIndex);
-
-    private const int SM_CXSCREEN = 0;
-    private const int SM_CYSCREEN = 1;
-
     private static readonly int InputSize = Marshal.SizeOf<INPUT>();
     private static readonly object Gate = new();
 
@@ -82,19 +73,6 @@ public sealed class Win32InputInjector : IInputInjector
     {
         if (dx == 0 && dy == 0) return;
         Send(Mouse(MOUSEEVENTF_MOVE, dx, dy));
-    }
-
-    public void MoveTo(double x, double y)
-    {
-        if (double.IsNaN(x) || double.IsNaN(y) || double.IsInfinity(x) || double.IsInfinity(y)) return;
-        x = Math.Clamp(x, 0.0, 1.0);
-        y = Math.Clamp(y, 0.0, 1.0);
-        int screenW = GetSystemMetrics(SM_CXSCREEN);
-        int screenH = GetSystemMetrics(SM_CYSCREEN);
-        if (screenW <= 0 || screenH <= 0) return;
-        SetCursorPos(
-            (int)Math.Round(x * (screenW - 1)),
-            (int)Math.Round(y * (screenH - 1)));
     }
 
     public void Click(string button, string action)
