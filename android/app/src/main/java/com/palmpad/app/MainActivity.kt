@@ -64,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -136,6 +137,7 @@ class MainActivity : AppCompatActivity() {
     private var douyinTouchpadUnlocked = false
     private var douyinLiked = false
     private var douyinRecommended = false
+    private var douyinFastForwardJob: Job? = null
 
     private var pendingDeviceName = "已连接电脑"
     private var stripWidthPx = 0
@@ -573,7 +575,8 @@ class MainActivity : AppCompatActivity() {
                 if (client.state == ConnState.ONLINE) client.send(KeyMsg("SPACE", "tap"))
             }
             onDoubleTap = { handleDouyinDoubleTap() }
-            onSingleFingerLongPress = { handleDouyinCancelLike() }
+            onSingleFingerLongPress = { handleDouyinFastForwardStart() }
+            onSingleFingerLongPressEnd = { handleDouyinFastForwardStop() }
             onTwoFingerDoubleTap = { handleDouyinRecommendToggle() }
             onTwoFingerSwipe = { direction -> handleDouyinTwoFingerSwipe(direction) }
             onTwoFingerLongPress = {
@@ -614,13 +617,24 @@ class MainActivity : AppCompatActivity() {
         if (douyinLiked) Haptics.doubleShort(this) else Haptics.longPulse(this)
     }
 
-    /** 单指长按取消点赞：仅当前本地状态为已点赞时发送快捷键 Z 取消，一长震确认。 */
-    private fun handleDouyinCancelLike() {
+    /**
+     * 单指长按快进：按住期间连续发送方向键 →（抖音网页版快进），松开/取消/第二根手指按下时停止。
+     */
+    private fun handleDouyinFastForwardStart() {
         if (client.state != ConnState.ONLINE) return
-        if (!douyinLiked) return
-        client.send(KeyMsg("Z", "tap"))
-        douyinLiked = false
-        Haptics.longPulse(this)
+        Haptics.tick(this)
+        douyinFastForwardJob?.cancel()
+        douyinFastForwardJob = lifecycleScope.launch {
+            while (client.state == ConnState.ONLINE) {
+                client.send(KeyMsg("ARROW_RIGHT", "tap"))
+                delay(300L)
+            }
+        }
+    }
+
+    private fun handleDouyinFastForwardStop() {
+        douyinFastForwardJob?.cancel()
+        douyinFastForwardJob = null
     }
 
     /** 双指双击：推荐给朋友/取消推荐 toggle（快捷键 P）；一记中震=推荐，两记中短震=取消。 */
@@ -654,6 +668,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetDouyinState() {
+        handleDouyinFastForwardStop()
         douyinLiked = false
         douyinRecommended = false
         if (::douyinSwipe.isInitialized) setDouyinTouchpadUnlocked(false)
@@ -1525,6 +1540,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
+        // 锁定状态下禁止打开设置/调节灵敏度，避免误触修改
+        if (touchLocked) {
+            toast("触控已锁定，请先点顶部锁图标解锁后再调设置")
+            return
+        }
+        if (isDouyinModeLocked()) {
+            warnDouyinModeLocked()
+            return
+        }
         val pad = dp(20)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1558,6 +1582,7 @@ class MainActivity : AppCompatActivity() {
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
+                if (touchLocked || isDouyinModeLocked()) return
                 settings.sensitivityPercent = progress + 25
                 touchpad.sensitivity = settings.sensitivity
                 if (::douyinTouchpad.isInitialized) {

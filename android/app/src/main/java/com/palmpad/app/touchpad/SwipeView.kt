@@ -33,6 +33,8 @@ class SwipeView @JvmOverloads constructor(
     var onTap: (() -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
     var onSingleFingerLongPress: (() -> Unit)? = null
+    /** 单指长按触发后松手/取消（用于停止连续快进）。 */
+    var onSingleFingerLongPressEnd: (() -> Unit)? = null
     var onTwoFingerLongPress: (() -> Unit)? = null
     var onTwoFingerDoubleTap: (() -> Unit)? = null
     /** 双指滑动方向："left"（评论）/ "right"（分享）/ "up"（不感兴趣）/ "down"（作者主页）。 */
@@ -165,6 +167,13 @@ class SwipeView @JvmOverloads constructor(
         handler.postDelayed(r, singleLongPressMs)
     }
 
+    private fun endSingleLongPressIfFired() {
+        if (singleLongPressFired) {
+            singleLongPressFired = false
+            onSingleFingerLongPressEnd?.invoke()
+        }
+    }
+
     private fun scheduleTwoFingerLongPress() {
         cancelTwoFingerLongPress()
         twoFingerDown = true
@@ -213,6 +222,8 @@ class SwipeView @JvmOverloads constructor(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (!tracking) return true
+                // 第二根手指加入时结束可能正在进行的单指长按（快进），并取消未触发的长按定时器
+                endSingleLongPressIfFired()
                 cancelSingleLongPress()
                 maxPointers = max(maxPointers, event.pointerCount)
                 if (event.pointerCount == 2 && maxPointers == 2) {
@@ -298,6 +309,7 @@ class SwipeView @JvmOverloads constructor(
                 if (wasSingleLongPress) {
                     singleLongPressFired = false
                     twoFingerLongPressed = false
+                    onSingleFingerLongPressEnd?.invoke()
                     return true
                 }
 
@@ -363,6 +375,7 @@ class SwipeView @JvmOverloads constructor(
                 twoFingerTracking = false
                 cancelSingleLongPress()
                 cancelTwoFingerLongPress()
+                endSingleLongPressIfFired()
                 singleLongPressFired = false
                 twoFingerFirstTapPending = false
                 return true
@@ -375,6 +388,8 @@ class SwipeView @JvmOverloads constructor(
         cancelSingleTap()
         cancelSingleLongPress()
         cancelTwoFingerLongPress()
+        endSingleLongPressIfFired()
+        singleLongPressFired = false
         twoFingerFirstTapPending = false
         twoFingerTracking = false
         super.onDetachedFromWindow()
@@ -410,9 +425,9 @@ class SwipeView @JvmOverloads constructor(
 
         canvas.drawText("上滑 下一个视频", cx, cy - spacing + arrowH + 32f * density, hintPaint)
         canvas.drawText("下滑 上一个视频", cx, cy + spacing - arrowH - 18f * density, hintPaint)
-        canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 30f * density, hintPaint)
-        canvas.drawText("单指长按 取消点赞 · 双指双击 推荐/取消", cx, cy - 6f * density, hintPaint)
-        canvas.drawText("双指 ← 评论 · → 分享 · ↑ 不感兴趣 · ↓ 作者主页", cx, cy + 18f * density, hintPaint)
-        canvas.drawText("双指长按 解锁/重新上锁触控板", cx, cy + 42f * density, hintPaint)
+        canvas.drawText("单击 暂停/播放 · 双击 赞/取消", cx, cy - 22f * density, hintPaint)
+        canvas.drawText("单指长按 快进 · 双指双击 推荐/取消", cx, cy + 2f * density, hintPaint)
+        canvas.drawText("双指 ← 评论 · → 分享 · ↑ 不感兴趣 · ↓ 作者主页", cx, cy + 26f * density, hintPaint)
+        canvas.drawText("双指长按 解锁/重新上锁触控板", cx, cy + 50f * density, hintPaint)
     }
 }
