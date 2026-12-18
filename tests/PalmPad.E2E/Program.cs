@@ -120,6 +120,10 @@ using (var client = new ClientWebSocket())
     await Send(client, "{\"type\":\"key\",\"code\":\"C\",\"action\":\"tap\"}", cts.Token);
     await Send(client, "{\"type\":\"key\",\"code\":\"CTRL\",\"action\":\"up\"}", cts.Token);
     await Send(client, "{\"type\":\"text\",\"text\":\"你好 PalmPad 123\"}", cts.Token);
+    // 阶段 5 抖音增强：音量 up/down/mute 路由。
+    await Send(client, "{\"type\":\"volume\",\"action\":\"up\"}", cts.Token);
+    await Send(client, "{\"type\":\"volume\",\"action\":\"down\"}", cts.Token);
+    await Send(client, "{\"type\":\"volume\",\"action\":\"mute\"}", cts.Token);
     await Task.Delay(150);
     var move = recorder.Moves.LastOrDefault();
     Check(move == (10, -6), $"move 经灵敏度注入 -> (10,-6)，实际 {move}");
@@ -131,6 +135,8 @@ using (var client = new ClientWebSocket())
         $"组合键路由 -> CTRL down/C tap/CTRL up，实际 {string.Join(",", recorder.Keys)}");
     Check(recorder.Texts.LastOrDefault() == "你好 PalmPad 123",
         $"text 透传中文/空格/数字，实际 {recorder.Texts.LastOrDefault()}");
+    Check(recorder.Volumes.SequenceEqual(new[] { "up", "down", "mute" }),
+        $"volume 路由 -> up/down/mute，实际 {string.Join(",", recorder.Volumes)}");
 }
 
 await Task.Delay(150);
@@ -159,9 +165,11 @@ sealed class RecordingInjector : IInputInjector
     public readonly List<int> Scrolls = new();
     public readonly List<(string, string)> Keys = new();
     public readonly List<string> Texts = new();
+    public readonly List<string> Volumes = new();
     public void Move(int dx, int dy) { lock (Moves) Moves.Add((dx, dy)); }
     public void Click(string button, string action) { lock (Clicks) Clicks.Add((button, action)); }
     public void Scroll(int lines) { lock (Scrolls) Scrolls.Add(lines); }
     public void Key(string code, string action) { lock (Keys) Keys.Add((code, action)); }
     public void Text(string text) { lock (Texts) Texts.Add(text); }
+    public void Volume(string action) { lock (Volumes) Volumes.Add(action); }
 }

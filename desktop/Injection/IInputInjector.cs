@@ -18,7 +18,7 @@ public interface IInputInjector
     /// <summary>特殊键，code 见协议 5.3，action=tap/down/up。</summary>
     void Key(string code, string action) { }
 
-    /// <summary>系统音量：up/down/mute。</summary>
+    /// <summary>系统音量：up/down/mute（阶段 5 已实现：VK_VOLUME_UP/DOWN/MUTE）。</summary>
     void Volume(string action) { }
 
     /// <summary>逐字符 Unicode 文本注入（阶段 3 已实现）。</summary>

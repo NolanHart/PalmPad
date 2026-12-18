@@ -125,6 +125,19 @@ public sealed class Win32InputInjector : IInputInjector
         }
     }
 
+    public void Volume(string action)
+    {
+        ushort vk = action switch
+        {
+            "up" => 0xAF,     // VK_VOLUME_UP
+            "down" => 0xAE,   // VK_VOLUME_DOWN
+            "mute" => 0xAD,   // VK_VOLUME_MUTE
+            _ => 0,
+        };
+        if (vk == 0) return;
+        Send(Keyboard(vk, extended: true), Keyboard(vk, extended: true, up: true));
+    }
+
     private static INPUT Keyboard(ushort vk, bool extended = false, bool up = false)
     {
         uint flags = 0;

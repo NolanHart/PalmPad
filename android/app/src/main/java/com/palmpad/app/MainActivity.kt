@@ -11,6 +11,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
@@ -33,8 +34,10 @@ import com.palmpad.app.protocol.Click
 import com.palmpad.app.protocol.KeyMsg
 import com.palmpad.app.protocol.Scroll
 import com.palmpad.app.protocol.TextMsg
+import com.palmpad.app.protocol.Volume
 import com.palmpad.app.settings.Settings
 import com.palmpad.app.touchpad.SwipeStripView
+import com.palmpad.app.touchpad.SwipeView
 import com.palmpad.app.touchpad.TouchpadView
 import com.palmpad.app.ui.IconType
 import com.palmpad.app.ui.IconView
@@ -73,6 +76,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resizeHandle: ResizeHandleView
     private lateinit var contentRow: LinearLayout
     private lateinit var mouseButtonRow: LinearLayout
+    private lateinit var touchpadTool: IconView
+    private lateinit var touchTab: TextView
+    private lateinit var douyinTab: TextView
+    private lateinit var douyinPage: LinearLayout
+    private lateinit var douyinSwipe: SwipeView
 
     // 键盘面板（阶段 3）
     private lateinit var keyboardPanel: LinearLayout
@@ -80,6 +88,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var keyboardTool: IconView
     private var sentText = ""
     private var suppressTextWatcher = false
+
+    // 模式与面板状态（阶段 4/5）
+    private enum class ControlMode { TOUCHPAD, DOUYIN }
+    private var currentMode = ControlMode.TOUCHPAD
+    private var keyboardOpen = false
+    private var mouseButtonsVisible = true
 
     private var pendingDeviceName = "已连接电脑"
     private var stripWidthPx = 0
@@ -249,6 +263,9 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
         controlPanel.addView(divider())
 
+        // 模式切换标签：触控板 / 抖音（同一连接，切换不重连）
+        controlPanel.addView(buildModeTabRow())
+
         // 中间主区：触控板 + 可拖动分隔条 + 抖音上下滑控制条
         contentRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -332,6 +349,11 @@ class MainActivity : AppCompatActivity() {
         controlPanel.addView(mouseButtonRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
 
+        // 抖音模式页面（默认隐藏，切到「抖音模式」标签显示）
+        buildDouyinPage()
+        controlPanel.addView(douyinPage, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
         // 底部工具栏
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -339,7 +361,9 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Palette.bar)
         }
         addToolItem(toolbar, IconType.MENU, Palette.textPrimary, "设置") { showSettingsDialog() }
-        addToolItem(toolbar, IconType.TOUCHPAD, Palette.accent, "触控板") { }
+        touchpadTool = addToolItem(toolbar, IconType.TOUCHPAD, Palette.accent, "触控板模式") {
+            applyMode(ControlMode.TOUCHPAD)
+        }
         addToolItem(toolbar, IconType.GLOBE, Palette.textSecondary, "浏览器") {
             toast("浏览器远程控制将在后续版本提供")
         }
@@ -356,18 +380,185 @@ class MainActivity : AppCompatActivity() {
             isClickable = true
             contentDescription = "组合键"
             setOnClickListener {
-                if (keyboardPanel.visibility != View.VISIBLE) toggleKeyboardPanel()
+                if (!keyboardOpen) toggleKeyboardPanel()
                 toast("常用组合键在键盘面板中：复制/粘贴/剪切/撤销/全选/Alt+Tab")
             }
         }
         toolbar.addView(ctrl, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         addToolItem(toolbar, IconType.ARROW_RIGHT, Palette.textSecondary, "收起/展开鼠标键") {
-            mouseButtonRow.visibility =
-                if (mouseButtonRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (currentMode == ControlMode.TOUCHPAD) {
+                mouseButtonsVisible = !mouseButtonsVisible
+                updateTouchpadModePanels()
+            }
         }
         controlPanel.addView(toolbar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+        applyMode(ControlMode.TOUCHPAD)
+    }
+
+    // ---------- 模式框架（阶段 4）与抖音模式（阶段 5） ----------
+
+    private fun buildModeTabRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.bar)
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+        touchTab = TextView(this).apply {
+            text = "触控板"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { applyMode(ControlMode.TOUCHPAD) }
+        }
+        douyinTab = TextView(this).apply {
+            text = "抖音模式"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { applyMode(ControlMode.DOUYIN) }
+        }
+        row.addView(touchTab, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        })
+        row.addView(douyinTab, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            setMargins(dp(2), 0, dp(2), 0)
+        })
+        return row
+    }
+
+    private fun buildDouyinPage() {
+        douyinPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.touchpadBg)
+            visibility = View.GONE
+        }
+        douyinSwipe = SwipeView(this).apply {
+            onSwipe = { up ->
+                if (client.state == ConnState.ONLINE) {
+                    // 上滑 → 下一个视频（lines=+1）；下滑 → 上一个视频（lines=-1）。
+                    client.send(Scroll(if (up) 1 else -1))
+                }
+            }
+        }
+        douyinPage.addView(douyinSwipe, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Palette.bg)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        addDouyinButton(btnRow, "暂停 / 播放", 1.3f, 18f) {
+            sendKey("SPACE", "tap")
+        }
+        addDouyinButton(btnRow, "静音", 1f, 18f) {
+            sendVolume("mute")
+        }
+        addDouyinButton(btnRow, "点赞", 0.9f, 16f) {
+            toast("点赞快捷键待验证网页版后启用")
+        }
+        douyinPage.addView(btnRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(84)))
+
+        val hint = TextView(this).apply {
+            text = "上滑下一个 / 下滑上一个 · 手机音量键调节电脑音量（仅抖音模式）"
+            textSize = 12f
+            setTextColor(Palette.textSecondary)
+            gravity = Gravity.CENTER
+            setBackgroundColor(Palette.bg)
+            setPadding(dp(8), 0, dp(8), dp(10))
+        }
+        douyinPage.addView(hint, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun addDouyinButton(
+        row: LinearLayout,
+        label: String,
+        weight: Float,
+        textSizeSp: Float,
+        onClick: () -> Unit,
+    ) {
+        val tv = TextView(this).apply {
+            text = label
+            textSize = textSizeSp
+            setTextColor(Palette.textPrimary)
+            gravity = Gravity.CENTER
+            background = roundedRipple(Palette.surface, 0x33FFFFFF, dp(8).toFloat())
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        val lp = LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
+            setMargins(dp(4), 0, dp(4), 0)
+        }
+        row.addView(tv, lp)
+    }
+
+    private fun sendVolume(action: String) {
+        if (client.state == ConnState.ONLINE) client.send(Volume(action))
+    }
+
+    /** 切换模式：同一 Activity 内两套页面共享同一条 WebSocket，不重连。 */
+    private fun applyMode(mode: ControlMode) {
+        if (!::douyinPage.isInitialized) return
+        if (currentMode != mode && mode == ControlMode.DOUYIN) {
+            keyboardOpen = false
+            setKeyboardPanelVisible(false)
+            hideSoftKeyboard()
+        }
+        currentMode = mode
+        val touch = mode == ControlMode.TOUCHPAD
+        styleTab(touchTab, touch)
+        styleTab(douyinTab, !touch)
+        douyinPage.visibility = if (touch) View.GONE else View.VISIBLE
+        contentRow.visibility = if (touch) View.VISIBLE else View.GONE
+        if (::touchpadTool.isInitialized) {
+            touchpadTool.setIconColor(if (touch) Palette.accent else Palette.textSecondary)
+        }
+        updateTouchpadModePanels()
+    }
+
+    private fun updateTouchpadModePanels() {
+        if (!::keyboardPanel.isInitialized) return
+        val touch = currentMode == ControlMode.TOUCHPAD
+        keyboardPanel.visibility = if (touch && keyboardOpen) View.VISIBLE else View.GONE
+        mouseButtonRow.visibility = if (touch && mouseButtonsVisible) View.VISIBLE else View.GONE
+        if (::keyboardTool.isInitialized) {
+            keyboardTool.setIconColor(
+                if (touch && keyboardOpen) Palette.accent else Palette.textSecondary)
+        }
+    }
+
+    private fun styleTab(tab: TextView, active: Boolean) {
+        tab.setTextColor(if (active) Palette.accent else Palette.textSecondary)
+        tab.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        tab.background = if (active) {
+            roundedRipple(Palette.surface, 0x33FFFFFF, dp(6).toFloat())
+        } else {
+            rectRipple(0x18FFFFFF)
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 仅抖音模式接管手机音量键，发给电脑调系统音量，手机音量不变。
+        if (currentMode == ControlMode.DOUYIN && client.state == ConnState.ONLINE) {
+            val action = when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> "up"
+                KeyEvent.KEYCODE_VOLUME_DOWN -> "down"
+                KeyEvent.KEYCODE_VOLUME_MUTE -> "mute"
+                else -> null
+            }
+            if (action != null) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    client.send(Volume(action))
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun addMouseButton(label: String, weight: Float, button: String, textSizeSp: Float) {
@@ -513,12 +704,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleKeyboardPanel() {
-        val show = keyboardPanel.visibility != View.VISIBLE
-        setKeyboardPanelVisible(show)
-        if (show) {
+        if (!::keyboardPanel.isInitialized) return
+        if (!keyboardOpen && currentMode != ControlMode.TOUCHPAD) {
+            applyMode(ControlMode.TOUCHPAD)
+        }
+        keyboardOpen = !keyboardOpen
+        updateTouchpadModePanels()
+        if (keyboardOpen) {
+            setKeyboardPanelVisible(true)
             keyInput.requestFocus()
             showSoftKeyboard()
         } else {
+            setKeyboardPanelVisible(false)
             hideSoftKeyboard()
         }
     }
@@ -537,6 +734,7 @@ class MainActivity : AppCompatActivity() {
         keyInput.setText("")
         suppressTextWatcher = false
         sentText = ""
+        keyboardOpen = false
         setKeyboardPanelVisible(false)
         hideSoftKeyboard()
     }
@@ -606,7 +804,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncState(state: ConnState) {
         runOnUiThread {
-            if (state != ConnState.ONLINE) resetKeyboard()
+            if (state != ConnState.ONLINE) {
+                resetKeyboard()
+                applyMode(ControlMode.TOUCHPAD)
+            }
             when (state) {
                 ConnState.ONLINE -> {
                     dismissPairingDialog()
