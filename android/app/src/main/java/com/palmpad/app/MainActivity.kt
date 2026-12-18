@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -115,6 +116,8 @@ class MainActivity : AppCompatActivity() {
         backArmed = false
         updateBackAppearance()
     }
+    private var exitArmed = false
+    private val exitDisarmRunnable = Runnable { exitArmed = false }
 
     // 键盘面板（阶段 3）
     private lateinit var keyboardPanel: LinearLayout
@@ -172,6 +175,29 @@ class MainActivity : AppCompatActivity() {
 
         buildUi()
         scanDevices()
+        // 系统返回键：连接页需连按两次退出到桌面；控制页复用左上角返回按钮逻辑（同一套防误触/锁定判断）。
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleSystemBack()
+            }
+        })
+    }
+
+    private fun handleSystemBack() {
+        if (::controlPanel.isInitialized && controlPanel.visibility == View.VISIBLE) {
+            handleControlBack()
+            return
+        }
+        if (exitArmed) {
+            connectPanel.removeCallbacks(exitDisarmRunnable)
+            exitArmed = false
+            finish()
+        } else {
+            exitArmed = true
+            connectPanel.removeCallbacks(exitDisarmRunnable)
+            connectPanel.postDelayed(exitDisarmRunnable, 2000L)
+            toast("再按一次返回桌面")
+        }
     }
 
     // ---------- 界面构建 ----------
@@ -310,30 +336,7 @@ class MainActivity : AppCompatActivity() {
         backTool = IconView(this, IconType.BACK, Palette.textPrimary, 44, 22).apply {
             contentDescription = "返回连接页（连点两次）"
             background = rectRipple(0x22FFFFFF)
-            setOnClickListener {
-                if (isDouyinModeLocked()) {
-                    warnDouyinModeLocked()
-                    return@setOnClickListener
-                }
-                if (isBackLockedByTouchLock()) {
-                    toast("触控已锁定，点顶部锁图标解锁后再返回")
-                    return@setOnClickListener
-                }
-                if (backArmed) {
-                    removeCallbacks(backDisarmRunnable)
-                    backArmed = false
-                    updateBackAppearance()
-                    client.disconnect()
-                    showPanel(false)
-                    scanDevices()
-                } else {
-                    backArmed = true
-                    updateBackAppearance()
-                    removeCallbacks(backDisarmRunnable)
-                    postDelayed(backDisarmRunnable, 2000L)
-                    toast("再按一次返回连接页")
-                }
-            }
+            setOnClickListener { handleControlBack() }
         }
         topBar.addView(backTool)
         topBar.addView(IconView(this, IconType.MONITOR, Palette.accent, 30, 19),
@@ -655,6 +658,33 @@ class MainActivity : AppCompatActivity() {
             modeLockTool.setIconColor(if (locked) Palette.accent else Palette.textSecondary)
         }
         updateBackAppearance()
+    }
+
+    /** 返回连接页（顶部返回图标与系统返回键共用）：受锁定限制，且需 2 秒内连点两次。 */
+    private fun handleControlBack() {
+        if (!::backTool.isInitialized) return
+        if (isDouyinModeLocked()) {
+            warnDouyinModeLocked()
+            return
+        }
+        if (isBackLockedByTouchLock()) {
+            toast("触控已锁定，点顶部锁图标解锁后再返回")
+            return
+        }
+        if (backArmed) {
+            backTool.removeCallbacks(backDisarmRunnable)
+            backArmed = false
+            updateBackAppearance()
+            client.disconnect()
+            showPanel(false)
+            scanDevices()
+        } else {
+            backArmed = true
+            updateBackAppearance()
+            backTool.removeCallbacks(backDisarmRunnable)
+            backTool.postDelayed(backDisarmRunnable, 2000L)
+            toast("再按一次返回连接页")
+        }
     }
 
     /** 当前是否被锁图标锁住，从而禁止返回连接页。 */
@@ -1048,6 +1078,8 @@ class MainActivity : AppCompatActivity() {
             when (state) {
                 ConnState.ONLINE -> {
                     dismissPairingDialog()
+                    exitArmed = false
+                    if (::connectPanel.isInitialized) connectPanel.removeCallbacks(exitDisarmRunnable)
                     deviceNameText.text = pendingDeviceName
                     showPanel(true)
                 }
